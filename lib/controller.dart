@@ -193,6 +193,7 @@ class Controller extends ChangeNotifier {
   static const _storage = FlutterSecureStorage();
   static const _key = 'pc-controller-links-v2';
   static const _legacyKey = 'pc-controller-links-v1';
+  static const _installationKey = 'pc-controller-installation-v1';
   final Map<String, Pc> nearby = {};
   final List<LinkRecord> saved = [];
   final screenPreview = ScreenPreview();
@@ -204,6 +205,7 @@ class Controller extends ChangeNotifier {
   Timer? _networkReconnect;
   Timer? _powerExpiry;
   late final Future<void> _loaded;
+  String? _installationId;
   Future<void> _mutations = Future<void>.value();
   bool _storageReadable = true;
   Pc? _target;
@@ -287,6 +289,22 @@ class Controller extends ChangeNotifier {
     } catch (_) {
       _storageReadable = false;
       notice = 'No se pudieron leer los equipos guardados.';
+    }
+    if (_storageReadable) {
+      try {
+        final existing = await _storage.read(key: _installationKey);
+        if (existing != null &&
+            RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(existing)) {
+          _installationId = existing;
+        } else {
+          final random = Random.secure();
+          final id = _hex(List<int>.generate(16, (_) => random.nextInt(256)));
+          await _storage.write(key: _installationKey, value: id);
+          _installationId = id;
+        }
+      } catch (_) {
+        // A phone without an installation ID can still use its existing link.
+      }
     }
     _changed();
   }
@@ -577,7 +595,12 @@ class Controller extends ChangeNotifier {
         }
 
         _target = link.pc;
-        _send({'v': 1, 'type': 'auth', 'token': link.token});
+        _send({
+          'v': 1,
+          'type': 'auth',
+          'token': link.token,
+          'installationId': ?_installationId,
+        });
         final ready = await _receive(messages, limit - clock.elapsed);
         if (generation != _generation) return;
         switch (ready['type']) {
@@ -733,6 +756,7 @@ class Controller extends ChangeNotifier {
       'type': 'pair.request',
       'name': 'Android · PC Controller',
       'nonce': _hex(nonce),
+      'installationId': ?_installationId,
     });
     final pending = await _receive(messages, const Duration(seconds: 8));
     if (pending['type'] != 'pair.pending') {
