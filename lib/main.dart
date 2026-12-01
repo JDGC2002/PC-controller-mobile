@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
@@ -89,22 +91,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<void> _hotspotGuide() async {
+    final isIos = defaultTargetPlatform == TargetPlatform.iOS;
     final action = await showDialog<_HotspotAction>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Compartir datos con el PC'),
         scrollable: true,
-        content: const Column(
+        content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('1. En el celular, activa Punto de acceso Wi-Fi.'),
-            SizedBox(height: 8),
-            Text('2. En Windows, conéctate a ese Wi-Fi y abre PC Controller.'),
-            SizedBox(height: 8),
-            Text('3. Aquí toca Buscar mi PC y elige tu equipo.'),
-            SizedBox(height: 12),
             Text(
+              isIos
+                  ? '1. En el iPhone, abre Ajustes → Compartir Internet y activa Permitir a otros conectarse.'
+                  : '1. En el celular, activa Punto de acceso Wi-Fi.',
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              '2. En Windows, conéctate a ese Wi-Fi y abre PC Controller.',
+            ),
+            const SizedBox(height: 8),
+            const Text('3. Aquí toca Buscar mi PC y elige tu equipo.'),
+            const SizedBox(height: 12),
+            const Text(
               'Si no aparece, toca Conectar por IP y escribe lo que dice Dirección local en la app de Windows.',
             ),
           ],
@@ -130,13 +139,33 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _showPrivacy() async {
+    final policy = await DefaultAssetBundle.of(context)
+        .loadString('assets/privacidad.txt');
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Política de privacidad'),
+        scrollable: true,
+        content: SelectableText(policy.trim()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cerrar'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _updateMessage(String message) {
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _checkUpdate({bool manual = false}) async {
-    if (_checkingUpdate) return;
+    if (!AndroidUpdates.available || _checkingUpdate) return;
     _checkingUpdate = true;
     try {
       final update = await _updates.check();
@@ -402,11 +431,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           icon: const Icon(Icons.add),
           label: const Text('Conectar por dirección IP'),
         ),
+        if (AndroidUpdates.available)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => _checkUpdate(manual: true),
+              child: const Text('Buscar actualizaciones'),
+            ),
+          ),
         Align(
           alignment: Alignment.centerRight,
           child: TextButton(
-            onPressed: () => _checkUpdate(manual: true),
-            child: const Text('Buscar actualizaciones'),
+            onPressed: _showPrivacy,
+            child: const Text('Privacidad'),
           ),
         ),
       ],

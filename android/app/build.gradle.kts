@@ -29,6 +29,12 @@ android {
         versionName = flutter.versionName
     }
 
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("direct") { dimension = "distribution" }
+        create("play") { dimension = "distribution" }
+    }
+
     val releaseKeystore = System.getenv("PC_CONTROLLER_ANDROID_KEYSTORE")
     if (releaseKeystore != null) {
         signingConfigs.create("production") {
@@ -37,7 +43,7 @@ android {
             storeFile = file(releaseKeystore)
             storePassword = password
             keyPassword = password
-            keyAlias = "pc-controller"
+            keyAlias = System.getenv("PC_CONTROLLER_ANDROID_KEY_ALIAS") ?: "pc-controller"
             storeType = "PKCS12"
         }
     }

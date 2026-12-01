@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 class AndroidUpdate {
@@ -44,6 +45,9 @@ class AndroidUpdate {
 }
 
 class AndroidUpdates {
+  static bool get available =>
+      defaultTargetPlatform == TargetPlatform.android && appFlavor == 'direct';
+
   static const _host = 'pc-controller.jhondgomez.com';
   static const _platform = MethodChannel('pc_controller/updates');
   static const _idleTimeout = Duration(seconds: 12);

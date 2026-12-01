@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,31 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
   );
+
+  testWidgets('iOS explica cómo compartir Internet y ofrece la política', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await tester.pumpWidget(const PcControllerApp());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Buscar actualizaciones'), findsNothing);
+    await tester.tap(find.text('Compartir datos'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Permitir a otros conectarse'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Privacidad'));
+      await DefaultAssetBundle.of(tester.element(find.byType(Home)))
+          .loadString('assets/privacidad.txt');
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Política de privacidad'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('explica cómo vincular sin pedir una IP antes de tiempo', (
     tester,

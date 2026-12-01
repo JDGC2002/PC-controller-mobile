@@ -335,7 +335,9 @@ class Controller extends ChangeNotifier {
         nearby.remove(name);
         _changed();
       case 'discoveryError':
-        notice = 'No se pudo buscar en la red. Puedes usar la IP del PC.';
+        notice = defaultTargetPlatform == TargetPlatform.iOS
+            ? 'Revisa que PC Controller tenga permiso de Red local en Ajustes. También puedes usar la IP del PC.'
+            : 'No se pudo buscar en la red. Puedes usar la IP del PC.';
         _changed();
       case 'volume' when connected && volumeButtons:
         media(raw['up'] == true ? 'volumeUp' : 'volumeDown');
@@ -357,12 +359,15 @@ class Controller extends ChangeNotifier {
       _link(pc)?.routes
           .where((route) => route.type == RouteType.vpn)
           .firstOrNull;
-  bool canWake(Pc pc) => _link(pc)?.wake != null;
+  bool canWake(Pc pc) =>
+      defaultTargetPlatform == TargetPlatform.android &&
+      _link(pc)?.wake != null;
   bool hasSavedEndpoint(Pc pc) => saved.any(
     (link) => link.routes.any((route) => route.endpoint == pc.endpoint),
   );
 
   Future<void> wake(Pc pc) async {
+    if (!canWake(pc)) return;
     final wake = _link(pc)?.wake;
     if (wake == null) return;
     RawDatagramSocket? udp;
@@ -755,7 +760,9 @@ class Controller extends ChangeNotifier {
     _send({
       'v': 1,
       'type': 'pair.request',
-      'name': 'Android · PC Controller',
+      'name': defaultTargetPlatform == TargetPlatform.iOS
+          ? 'iOS · PC Controller'
+          : 'Android · PC Controller',
       'nonce': _hex(nonce),
       'installationId': ?_installationId,
     });
@@ -929,14 +936,22 @@ class Controller extends ChangeNotifier {
     });
   }
 
+  bool get supportsVolumeButtons =>
+      defaultTargetPlatform == TargetPlatform.android;
+
   void setVolumeButtons(bool value) {
+    if (!supportsVolumeButtons) return;
     volumeButtons = value;
     _syncVolume();
     _changed();
   }
 
-  void _syncVolume() =>
+  void _syncVolume() {
+    if (supportsVolumeButtons) {
       unawaited(_native('volume', connected && volumeButtons && _foreground));
+    }
+  }
+
   void disconnect() {
     ++_generation;
     _target = null;

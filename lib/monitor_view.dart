@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -47,9 +48,16 @@ class _MonitorViewState extends State<MonitorView> {
             : [],
       );
       if (enabled && !mounted) return;
-      await _platform.invokeMethod<void>('monitorFullscreen', enabled);
+      if (defaultTargetPlatform == TargetPlatform.iOS) {
+        await SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.manual,
+          overlays: enabled ? const [] : SystemUiOverlay.values,
+        );
+      } else {
+        await _platform.invokeMethod<void>('monitorFullscreen', enabled);
+      }
     } on PlatformException {
-      // The view also adapts to the orientation Android can provide.
+      // The view also adapts to the orientation the system provides.
     } on MissingPluginException {
       // Widget tests have no native activity.
     }

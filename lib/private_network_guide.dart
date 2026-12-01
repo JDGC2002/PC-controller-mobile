@@ -75,7 +75,7 @@ class _PrivateNetworkGuideState extends State<PrivateNetworkGuide> {
             const Text('Usa el mando desde otra Wi-Fi o desde datos móviles.'),
             const SizedBox(height: 16),
             const Text(
-              '1. Instala y conecta Tailscale en Windows y Android con la misma cuenta.',
+              '1. Instala y conecta Tailscale en Windows y en el celular con la misma cuenta.',
             ),
             const SizedBox(height: 8),
             const Text(
