@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'controller.dart';
 import 'monitor_view.dart';
+import 'navigation_shortcut.dart';
 import 'private_network_guide.dart';
 import 'updates.dart';
 
@@ -526,7 +527,7 @@ class _RemoteState extends State<Remote> {
               controller: connectedController,
               onClose: close,
             ),
-            onPointerDown: () => monitorKeyboard.currentState?.resetInput(),
+            resetKeyboard: () => monitorKeyboard.currentState?.resetInput(),
           ),
         ),
       ),
@@ -575,45 +576,58 @@ class _RemoteState extends State<Remote> {
     final colors = Theme.of(context).colorScheme;
     final quickActions = Padding(
       padding: const EdgeInsets.only(top: 4),
-      child: Row(
-        children: [
-          Expanded(
-            child: FilledButton.tonalIcon(
-              style: FilledButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: LayoutBuilder(
+        builder: (context, space) => Row(
+          children: [
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: space.maxWidth / 2,
+                  child: FilledButton.tonalIcon(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed: () => setState(() => typing = true),
+                    icon: const Icon(Icons.keyboard_outlined),
+                    label: const Text(
+                      'Teclado',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
               ),
-              onPressed: () => setState(() => typing = true),
-              icon: const Icon(Icons.keyboard_outlined),
-              label: const Text('Teclado', overflow: TextOverflow.ellipsis),
             ),
-          ),
-          IconButton(
-            tooltip: 'Portapapeles',
-            onPressed: () =>
-                _sheet(context, (_) => _ClipboardPanel(controller: c)),
-            icon: const Icon(Icons.content_paste),
-          ),
-          IconButton(
-            tooltip: c.volumeButtons
-                ? 'Desactivar botones físicos de volumen'
-                : 'Activar botones físicos de volumen',
-            isSelected: c.volumeButtons,
-            onPressed: () => c.setVolumeButtons(!c.volumeButtons),
-            icon: const Icon(Icons.speaker_phone_outlined),
-            selectedIcon: const Icon(Icons.speaker_phone),
-          ),
-          Flexible(
-            child: TextButton(
+            IconButton(
+              tooltip: 'Portapapeles',
+              onPressed: () =>
+                  _sheet(context, (_) => _ClipboardPanel(controller: c)),
+              icon: const Icon(Icons.content_paste),
+            ),
+            if (c.supportsVolumeButtons)
+              IconButton(
+                tooltip: c.volumeButtons
+                    ? 'Desactivar botones físicos de volumen'
+                    : 'Activar botones físicos de volumen',
+                isSelected: c.volumeButtons,
+                onPressed: () => c.setVolumeButtons(!c.volumeButtons),
+                icon: const Icon(Icons.volume_up_outlined),
+                selectedIcon: const Icon(Icons.volume_up),
+                style: c.volumeButtons
+                    ? IconButton.styleFrom(
+                        backgroundColor: colors.secondaryContainer,
+                        foregroundColor: colors.onSecondaryContainer,
+                      )
+                    : null,
+              ),
+            IconButton(
+              tooltip: 'Energía',
               onPressed: _showPower,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, 48),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-              ),
-              child: const Text('Energía', overflow: TextOverflow.ellipsis),
+              icon: const Icon(Icons.electric_bolt_outlined),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
     final grille = Column(
@@ -639,13 +653,10 @@ class _RemoteState extends State<Remote> {
         const Divider(height: 1),
         Row(
           children: [
-            _icon('Atrás', Icons.arrow_back, () => c.shortcut('browserBack')),
-            _icon(
-              'Adelante',
-              Icons.arrow_forward,
-              () => c.shortcut('browserForward'),
-            ),
-            _icon('Recargar', Icons.refresh, () => c.shortcut('browserReload')),
+            for (final shortcut in NavigationShortcut.browser)
+              Expanded(
+                child: shortcut.button(() => c.shortcut(shortcut.command)),
+              ),
           ],
         ),
         const Divider(height: 1),
@@ -706,26 +717,12 @@ class _RemoteState extends State<Remote> {
                   right: 4,
                   child: Row(
                     children: [
-                      _icon(
-                        'Nueva pestaña',
-                        Icons.add,
-                        () => c.shortcut('newTab'),
-                      ),
-                      _icon(
-                        'Cerrar pestaña',
-                        Icons.close,
-                        () => c.shortcut('closeTab'),
-                      ),
-                      _icon(
-                        'Siguiente pestaña',
-                        Icons.tab,
-                        () => c.shortcut('nextTab'),
-                      ),
-                      _icon(
-                        'Ventanas abiertas',
-                        Icons.layers_outlined,
-                        () => c.shortcut('switchApp'),
-                      ),
+                      for (final shortcut in NavigationShortcut.tabsAndWindows)
+                        Expanded(
+                          child: shortcut.button(
+                            () => c.shortcut(shortcut.command),
+                          ),
+                        ),
                       if (c.screenPreview.supported)
                         _icon(
                           'Ver pantalla',

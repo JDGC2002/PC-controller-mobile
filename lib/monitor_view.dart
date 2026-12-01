@@ -6,18 +6,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'controller.dart';
+import 'navigation_shortcut.dart';
 
 class MonitorView extends StatefulWidget {
   const MonitorView({
     super.key,
     required this.controller,
     required this.keyboard,
-    required this.onPointerDown,
+    required this.resetKeyboard,
   });
 
   final Controller controller;
   final Widget Function(VoidCallback close) keyboard;
-  final VoidCallback onPointerDown;
+  final VoidCallback resetKeyboard;
 
   @override
   State<MonitorView> createState() => _MonitorViewState();
@@ -25,6 +26,7 @@ class MonitorView extends StatefulWidget {
 
 class _MonitorViewState extends State<MonitorView> {
   static const _platform = MethodChannel('pc_controller/platform');
+  static const _buttonSize = 48.0;
   late final Listenable _state;
   bool _typing = false;
 
@@ -72,30 +74,83 @@ class _MonitorViewState extends State<MonitorView> {
     super.dispose();
   }
 
+  Widget _navigation({required bool landscape, required bool compact}) {
+    final controller = widget.controller;
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        Widget button(NavigationShortcut shortcut) => SizedBox.square(
+          dimension: _buttonSize,
+          child: shortcut.button(
+            controller.connected
+                ? () {
+                    widget.resetKeyboard();
+                    controller.shortcut(shortcut.command);
+                  }
+                : null,
+          ),
+        );
+        final tabs = NavigationShortcut.tabsAndWindows.map(button).toList();
+        final browser = NavigationShortcut.browser.map(button).toList();
+        if (landscape) {
+          return SingleChildScrollView(
+            child: Wrap(children: [...tabs, ...browser]),
+          );
+        }
+        if (compact) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [...tabs, ...browser]),
+          );
+        }
+        return Wrap(
+          alignment: WrapAlignment.center,
+          children: [
+            Row(mainAxisSize: MainAxisSize.min, children: tabs),
+            Row(mainAxisSize: MainAxisSize.min, children: browser),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
     final preview = controller.screenPreview;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     return Scaffold(
       backgroundColor: Colors.black,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, viewport) {
             final landscape =
-                MediaQuery.orientationOf(context) == Orientation.landscape;
+                viewport.maxWidth > viewport.maxHeight + keyboardInset;
+            final shortcutCount =
+                NavigationShortcut.tabsAndWindows.length +
+                NavigationShortcut.browser.length;
+            final oneColumn =
+                landscape &&
+                viewport.maxHeight >= (shortcutCount + 2) * _buttonSize + 1;
             final controls = Flex(
-              direction: landscape ? Axis.vertical : Axis.horizontal,
+              direction: oneColumn ? Axis.vertical : Axis.horizontal,
               mainAxisSize: MainAxisSize.min,
               children: [
-                IconButton(
-                  tooltip: 'Salir del modo monitor',
-                  icon: const Icon(Icons.arrow_back),
-                  onPressed: () => Navigator.pop(context),
+                SizedBox.square(
+                  dimension: _buttonSize,
+                  child: IconButton(
+                    tooltip: 'Salir del modo monitor',
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
                 ),
-                IconButton(
-                  tooltip: 'Teclado del monitor',
-                  icon: const Icon(Icons.keyboard_outlined),
-                  onPressed: () => setState(() => _typing = !_typing),
+                SizedBox.square(
+                  dimension: _buttonSize,
+                  child: IconButton(
+                    tooltip: 'Teclado del monitor',
+                    icon: const Icon(Icons.keyboard_outlined),
+                    onPressed: () => setState(() => _typing = !_typing),
+                  ),
                 ),
               ],
             );
@@ -146,7 +201,7 @@ class _MonitorViewState extends State<MonitorView> {
                             size: size,
                             child: MonitorSurface(
                               enabled: preview.directControl,
-                              onTouch: widget.onPointerDown,
+                              onTouch: widget.resetKeyboard,
                               send: controller.monitorPointer,
                               child: RawImage(
                                 image: frame,
@@ -175,39 +230,58 @@ class _MonitorViewState extends State<MonitorView> {
                 );
               },
             );
+            final monitor = LayoutBuilder(
+              builder: (context, space) => Column(
+                children: [
+                  Expanded(child: display),
+                  if (_typing)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: space.maxHeight * .65,
+                      ),
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: widget.keyboard(
+                          () => setState(() => _typing = false),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+            final navigation = _navigation(
+              landscape: landscape,
+              compact: viewport.maxHeight < 260 || viewport.maxWidth < 192,
+            );
+            if (landscape) {
+              return Row(
+                children: [
+                  Expanded(child: monitor),
+                  SizedBox(
+                    width: (oneColumn ? 1 : 2) * _buttonSize,
+                    child: Column(
+                      children: [
+                        controls,
+                        const Divider(height: 1),
+                        Expanded(child: navigation),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            }
             return Column(
               children: [
-                if (!landscape)
-                  Row(
-                    children: [
-                      controls,
-                      const Expanded(
-                        child: Text('Gira el dispositivo para ampliar'),
-                      ),
-                    ],
-                  ),
-                Expanded(
-                  child: landscape
-                      ? Row(
-                          children: [
-                            Expanded(child: display),
-                            controls,
-                          ],
-                        )
-                      : display,
+                Row(
+                  children: [
+                    controls,
+                    const Expanded(
+                      child: Text('Gira el dispositivo para ampliar'),
+                    ),
+                  ],
                 ),
-                if (_typing)
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: viewport.maxHeight * .65,
-                    ),
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: widget.keyboard(
-                        () => setState(() => _typing = false),
-                      ),
-                    ),
-                  ),
+                navigation,
+                Expanded(child: monitor),
               ],
             );
           },

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,6 +48,24 @@ class _RemoteController extends Controller {
 }
 
 void main() {
+  testWidgets('iOS controla el volumen desde los botones del mando', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final controller = _RemoteController()..connected = true;
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: Remote(controller: controller)),
+      ),
+    );
+    expect(find.byTooltip('Activar botones físicos de volumen'), findsNothing);
+    await tester.tap(find.byTooltip('Subir volumen'));
+    expect(controller.actions, ['volumeUp']);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('la vista se solicita y puede fallar sin cerrar el mando', (
     tester,
   ) async {
@@ -133,6 +152,69 @@ void main() {
     expect(orientations.last, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final size in [const Size(320, 600), const Size(680, 320)]) {
+    testWidgets('el monitor conserva los atajos en $size', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final controller = _RemoteController()..connected = true;
+      addTearDown(controller.dispose);
+      controller.screenPreview.configure(
+        Uri.parse('wss://10.0.2.2/control'),
+        'test-pin',
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: Remote(controller: controller)),
+        ),
+      );
+      await tester.tap(find.byTooltip('Ver pantalla'));
+      await tester.pumpAndSettle();
+      for (final label in [
+        'Nueva pestaña',
+        'Cerrar pestaña',
+        'Siguiente pestaña',
+        'Ventanas abiertas',
+        'Atrás',
+        'Adelante',
+        'Recargar',
+      ]) {
+        final button = find.byTooltip(label).hitTestable();
+        expect(button, findsOneWidget);
+        expect(tester.getSize(button), const Size(48, 48));
+        await tester.tap(button);
+      }
+      expect(controller.actions, [
+        'newTab',
+        'closeTab',
+        'nextTab',
+        'switchApp',
+        'browserBack',
+        'browserForward',
+        'browserReload',
+      ]);
+
+      final start = controller.actions.length;
+      await tester.tap(find.byTooltip('Teclado del monitor'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'uno');
+      await tester.tap(find.byTooltip('Ventanas abiertas'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'dos');
+      expect(controller.actions.skip(start), [
+        'text:uno',
+        'switchApp',
+        'text:dos',
+      ]);
+      await tester.tap(find.byTooltip('Salir del modo monitor'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MonitorView), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('el toque directo, el arrastre y el scroll respetan la imagen', (
     tester,
@@ -287,14 +369,27 @@ void main() {
         'nextTab',
         'switchApp',
       ]);
-      expect(find.text('Teclado').hitTestable(), findsOneWidget);
+      final keyboard = find
+          .widgetWithText(FilledButton, 'Teclado')
+          .hitTestable();
+      expect(keyboard, findsOneWidget);
+      final keyboardBounds = tester.getRect(keyboard);
+      final powerBounds = tester.getRect(find.byTooltip('Energía'));
+      expect(
+        keyboardBounds.width / (powerBounds.right - keyboardBounds.left),
+        closeTo(.5, .05),
+      );
+      expect(
+        tester.getCenter(find.byTooltip('Portapapeles')).dx,
+        greaterThan(keyboardBounds.right),
+      );
       await tester.tap(find.byTooltip('Activar botones físicos de volumen'));
       await tester.pump();
       expect(controller.volumeButtons, isTrue);
       await tester.tap(find.byTooltip('Desactivar botones físicos de volumen'));
       await tester.pump();
       expect(controller.volumeButtons, isFalse);
-      await tester.tap(find.text('Energía'));
+      await tester.tap(find.byTooltip('Energía'));
       await tester.pumpAndSettle();
       for (final label in ['Reiniciar', 'Suspender', 'Apagar']) {
         expect(find.byTooltip(label).hitTestable(), findsOneWidget);
@@ -310,7 +405,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.actions.last, 'cancel:shutdown');
 
-      await tester.tap(find.text('Energía'));
+      await tester.tap(find.byTooltip('Energía'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Reiniciar'));
       await tester.pumpAndSettle();
