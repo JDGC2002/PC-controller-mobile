@@ -401,9 +401,17 @@ class _ManualState extends State<_Manual> {
   );
 }
 
-class Remote extends StatelessWidget {
+class Remote extends StatefulWidget {
   const Remote({super.key, required this.controller});
   final Controller controller;
+
+  @override
+  State<Remote> createState() => _RemoteState();
+}
+
+class _RemoteState extends State<Remote> {
+  Controller get controller => widget.controller;
+  bool expandedPreview = false;
 
   void _keyboard(BuildContext context) {
     unawaited(
@@ -553,7 +561,92 @@ class Remote extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: LayoutBuilder(
         builder: (context, viewport) {
-          final pad = TouchSurface(controller: c);
+          final pad = Column(
+            children: [
+              if (c.screenPreview.supported)
+                ListenableBuilder(
+                  listenable: c.screenPreview,
+                  builder: (context, _) {
+                    final preview = c.screenPreview;
+                    final image = preview.image;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  onPressed: () {
+                                    if (!preview.active && expandedPreview) {
+                                      setState(() => expandedPreview = false);
+                                    }
+                                    c.togglePreview();
+                                  },
+                                  icon: const Icon(
+                                    Icons.monitor_outlined,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    preview.active
+                                        ? 'Ocultar pantalla'
+                                        : 'Ver pantalla',
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (preview.active && image != null)
+                              IconButton(
+                                tooltip: expandedPreview
+                                    ? 'Reducir vista'
+                                    : 'Ampliar vista',
+                                onPressed: () => setState(
+                                  () => expandedPreview = !expandedPreview,
+                                ),
+                                icon: Icon(
+                                  expandedPreview
+                                      ? Icons.close_fullscreen
+                                      : Icons.open_in_full,
+                                ),
+                              ),
+                          ],
+                        ),
+                        if (preview.active)
+                          SizedBox(
+                            height:
+                                (viewport.maxHeight *
+                                        (expandedPreview ? 0.42 : 0.24))
+                                    .clamp(
+                                      38.0,
+                                      expandedPreview ? 360.0 : 176.0,
+                                    )
+                                    .toDouble(),
+                            child: image == null
+                                ? const Center(
+                                    child: Text('Cargando pantalla…'),
+                                  )
+                                : Image(
+                                    image: image,
+                                    fit: BoxFit.contain,
+                                    excludeFromSemantics: true,
+                                    errorBuilder: (_, _, _) => const Center(
+                                      child: Text('Imagen no disponible'),
+                                    ),
+                                  ),
+                          )
+                        else if (preview.message case final message?)
+                          Text(
+                            message,
+                            style: TextStyle(color: colors.onSurfaceVariant),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              Expanded(child: TouchSurface(controller: c)),
+            ],
+          );
           if (viewport.maxWidth >= 500 &&
               viewport.maxWidth > viewport.maxHeight * 1.4) {
             return Row(
@@ -567,13 +660,17 @@ class Remote extends StatelessWidget {
               ],
             );
           }
-          if (viewport.maxHeight < 415 ||
+          if (viewport.maxHeight < (c.screenPreview.supported ? 535 : 415) ||
               MediaQuery.textScalerOf(context).scale(16) > 22) {
             return SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(height: 180, width: double.infinity, child: pad),
+                  SizedBox(
+                    height: c.screenPreview.supported ? 324 : 180,
+                    width: double.infinity,
+                    child: pad,
+                  ),
                   grille,
                 ],
               ),

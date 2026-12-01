@@ -17,9 +17,56 @@ class _RemoteController extends Controller {
 
   @override
   void key(String key) => actions.add('key:$key');
+
+  @override
+  void togglePreview() {
+    if (screenPreview.active) {
+      screenPreview.stop();
+    } else {
+      screenPreview.begin();
+    }
+  }
 }
 
 void main() {
+  testWidgets('la vista se solicita y puede fallar sin cerrar el mando', (
+    tester,
+  ) async {
+    final controller = _RemoteController()..connected = true;
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: Remote(controller: controller)),
+      ),
+    );
+    expect(find.text('Ver pantalla'), findsNothing);
+
+    controller.screenPreview.configure(
+      Uri.parse('wss://10.0.2.2:45873/control'),
+      'test-pin',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: Remote(controller: controller)),
+      ),
+    );
+    await tester.tap(find.text('Ver pantalla'));
+    await tester.pump();
+    expect(find.text('Cargando pantalla…'), findsOneWidget);
+    expect(find.byType(TouchSurface).hitTestable(), findsOneWidget);
+    controller.screenPreview.deny(1, 'Autoriza la vista en Windows.');
+    await tester.pump();
+    expect(find.text('Autoriza la vista en Windows.'), findsOneWidget);
+    expect(find.text('Cargando pantalla…'), findsNothing);
+    await tester.tap(find.text('Ver pantalla'));
+    await tester.pump();
+    await tester.tap(find.text('Ocultar pantalla'));
+    await tester.pump();
+    expect(controller.screenPreview.image, isNull);
+    expect(find.byTooltip('Reproducir o pausar').hitTestable(), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('el teclado envía cambios y correcciones en vivo', (
     tester,
   ) async {

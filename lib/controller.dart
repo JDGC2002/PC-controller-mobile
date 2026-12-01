@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'screen_preview.dart';
+
 class WakeInfo {
   const WakeInfo(this.mac, this.broadcast);
   final String mac;
@@ -179,6 +181,7 @@ class Controller extends ChangeNotifier {
   static const _legacyKey = 'pc-controller-links-v1';
   final Map<String, Pc> nearby = {};
   final List<LinkRecord> saved = [];
+  final screenPreview = ScreenPreview();
   late final StreamSubscription<dynamic> _eventSubscription;
   WebSocket? _socket;
   HttpClient? _client;
@@ -613,6 +616,9 @@ class Controller extends ChangeNotifier {
         _attempts = 0;
         connecting = false;
         connected = true;
+        if (capabilities is Map && capabilities['preview'] == true) {
+          screenPreview.configure(Pc(pc.name, route.host, route.port).uri, pin);
+        }
         _heartbeat = Timer.periodic(
           const Duration(seconds: 3),
           (_) => _send({'type': 'ping'}),
@@ -766,6 +772,12 @@ class Controller extends ChangeNotifier {
         final message = await _receive(messages, const Duration(seconds: 12));
         if (generation != _generation) return;
         switch (message['type']) {
+          case 'preview.ticket'
+              when message['id'] is int && message['ticket'] is String:
+            unawaited(screenPreview.open(message['id'], message['ticket']));
+          case 'preview.denied'
+              when message['id'] is int && message['message'] is String:
+            screenPreview.deny(message['id'], message['message']);
           case 'notice':
             notice = message['message'] as String?;
             _changed();
@@ -893,6 +905,7 @@ class Controller extends ChangeNotifier {
     _networkReconnect?.cancel();
     _powerExpiry?.cancel();
     connecting = connected = false;
+    screenPreview.reset();
     comparison = null;
     powerNonce = powerAction = _pendingPowerAction = null;
     powerEnabled = null;
@@ -910,6 +923,16 @@ class Controller extends ChangeNotifier {
   void _send(Map<String, Object> payload) => _socket?.add(jsonEncode(payload));
   void _control(Map<String, Object> payload) {
     if (connected) _send(payload);
+  }
+
+  void togglePreview() {
+    if (!connected || !screenPreview.supported) return;
+    if (screenPreview.active) {
+      screenPreview.stop();
+      _control({'type': 'preview.stop'});
+    } else {
+      _control({'type': 'preview.start', 'id': screenPreview.begin()});
+    }
   }
 
   void move(int dx, int dy) =>
@@ -984,6 +1007,7 @@ class Controller extends ChangeNotifier {
     _disposed = true;
     ++_generation;
     _close();
+    screenPreview.dispose();
     unawaited(_eventSubscription.cancel());
     super.dispose();
   }

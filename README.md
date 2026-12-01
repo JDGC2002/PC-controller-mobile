@@ -1,5 +1,7 @@
 # PC Controller para Android
 
+**Vista del monitor en 0.3.0.** Autoriza el celular en la ventana de Windows y pulsa **Ver pantalla** en el mando. Puedes ampliar la miniatura con el icono de expansión. Al ocultar la vista, desconectar o enviar la app al segundo plano, se descarta la última imagen. Si Windows pausa la captura, puedes solicitarla de nuevo cuando la sesión esté disponible.
+
 Flutter proporciona la interfaz y los gestos. Kotlin integra el descubrimiento por DNS-SD y los botones físicos de volumen. La app se comunica con [PC Controller para Windows](https://github.com/JDGC2002/pc-controller-desktop) por WebSocket cifrado en la red local.
 
 ## Probar
