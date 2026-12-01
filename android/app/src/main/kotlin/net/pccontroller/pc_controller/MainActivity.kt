@@ -1,14 +1,26 @@
 package net.pccontroller.pc_controller
 
 import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.SystemClock
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import android.view.KeyEvent
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val serviceType = "_pccontroller._tcp."
@@ -21,13 +33,75 @@ class MainActivity : FlutterActivity() {
     private var lastVolume = 0L
     private val volumeKeys = mutableSetOf<Int>()
     private val nsd by lazy { getSystemService(Context.NSD_SERVICE) as NsdManager }
+    private val connectivity by lazy { getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val wifiNetworks = mutableSetOf<Network>()
+    private var networkWatching = false
+    private var defaultNetwork: Network? = null
+    private var networkSignature: Pair<Network?, Set<Network>>? = null
+    private val publishNetwork = Runnable {
+        val next = defaultNetwork to wifiNetworks.toSet()
+        val changed = networkSignature != null && networkSignature != next
+        networkSignature = next
+        if (changed) events?.success(mapOf("type" to "network"))
+    }
+    private fun networkUpdated() {
+        mainHandler.removeCallbacks(publishNetwork)
+        mainHandler.postDelayed(publishNetwork, 250L)
+    }
+    private val defaultCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = runOnUiThread {
+            defaultNetwork = network
+            networkUpdated()
+        }
+        override fun onLost(network: Network) = runOnUiThread {
+            if (defaultNetwork == network) defaultNetwork = null
+            networkUpdated()
+        }
+    }
+    private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = runOnUiThread {
+            wifiNetworks.add(network)
+            networkUpdated()
+        }
+        override fun onLost(network: Network) = runOnUiThread {
+            wifiNetworks.remove(network)
+            networkUpdated()
+        }
+    }
+
+    private fun startNetworkMonitoring() {
+        if (networkWatching || Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        networkWatching = true
+        defaultNetwork = connectivity.activeNetwork
+        connectivity.registerDefaultNetworkCallback(defaultCallback)
+        // A VPN can remain the default network while its underlying Wi-Fi comes and goes.
+        connectivity.registerNetworkCallback(
+            NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build(),
+            wifiCallback
+        )
+        networkUpdated()
+    }
+
+    private fun stopNetworkMonitoring() {
+        if (!networkWatching) return
+        connectivity.unregisterNetworkCallback(defaultCallback)
+        connectivity.unregisterNetworkCallback(wifiCallback)
+        networkWatching = false
+        networkSignature = null
+        wifiNetworks.clear()
+        mainHandler.removeCallbacks(publishNetwork)
+    }
 
     override fun configureFlutterEngine(engine: FlutterEngine) {
         super.configureFlutterEngine(engine)
         val messenger = engine.dartExecutor.binaryMessenger
         EventChannel(messenger, "pc_controller/events").setStreamHandler(object : EventChannel.StreamHandler {
-            override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink }
-            override fun onCancel(arguments: Any?) { stopDiscovery(); events = null }
+            override fun onListen(arguments: Any?, sink: EventChannel.EventSink) { events = sink; startNetworkMonitoring() }
+            override fun onCancel(arguments: Any?) { stopDiscovery(); stopNetworkMonitoring(); events = null }
         })
         MethodChannel(messenger, "pc_controller/platform").setMethodCallHandler { call, result ->
             when (call.method) {
@@ -37,6 +111,41 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(messenger, "pc_controller/updates").setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "versionCode" -> result.success(installedVersionCode())
+                    "prepare" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+                            startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                            result.success(null)
+                        } else {
+                            val directory = File(cacheDir, "updates")
+                            check(directory.isDirectory || directory.mkdirs())
+                            result.success(File(directory, "pc-controller.apk").absolutePath)
+                        }
+                    }
+                    "install" -> {
+                        val apk = File(cacheDir, "updates/pc-controller.apk")
+                        val uri = FileProvider.getUriForFile(this, "$packageName.updates", apk)
+                        startActivity(Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        })
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (error: Exception) {
+                result.error("update", error.message, null)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun installedVersionCode(): Long {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
     }
 
     private fun startDiscovery() {
@@ -101,6 +210,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() { super.onResume(); resumed = true }
     override fun onPause() { resumed = false; volumeKeys.clear(); super.onPause() }
+    override fun onDestroy() { stopNetworkMonitoring(); super.onDestroy() }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val key = event.keyCode

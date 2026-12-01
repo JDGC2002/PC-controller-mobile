@@ -29,11 +29,22 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseKeystore = System.getenv("PC_CONTROLLER_ANDROID_KEYSTORE")
+    if (releaseKeystore != null) {
+        signingConfigs.create("production") {
+            val password = System.getenv("PC_CONTROLLER_ANDROID_PASSWORD")
+                ?: error("Falta PC_CONTROLLER_ANDROID_PASSWORD para firmar la versión de producción")
+            storeFile = file(releaseKeystore)
+            storePassword = password
+            keyPassword = password
+            keyAlias = "pc-controller"
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("production")
         }
     }
 }

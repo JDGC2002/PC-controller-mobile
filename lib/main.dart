@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
+import 'updates.dart';
 
 void main() => runApp(const PcControllerApp());
 
@@ -15,10 +16,19 @@ class PcControllerApp extends StatelessWidget {
     title: 'PC Controller',
     theme: ThemeData(
       colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF9DD5BE),
+        seedColor: const Color(0xFFA8C9FF),
         brightness: Brightness.dark,
       ),
-      scaffoldBackgroundColor: const Color(0xFF101614),
+      scaffoldBackgroundColor: const Color(0xFF10141B),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: Color(0xFF10141B),
+        foregroundColor: Color(0xFFF4F6FA),
+      ),
+      dividerTheme: const DividerThemeData(color: Color(0xFF283241)),
+      bottomSheetTheme: const BottomSheetThemeData(
+        modalBackgroundColor: Color(0xFF151F2D),
+        showDragHandle: true,
+      ),
       useMaterial3: true,
     ),
     home: const Home(),
@@ -33,17 +43,26 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   late final Controller controller;
+  final _updates = AndroidUpdates();
+  AndroidUpdate? _availableUpdate;
+  int? _dismissedUpdate;
+  bool _checkingUpdate = false;
+  bool _downloadingUpdate = false;
 
   @override
   void initState() {
     super.initState();
     controller = Controller();
     WidgetsBinding.instance.addObserver(this);
+    unawaited(_checkUpdate());
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) controller.setForeground(true);
+    if (state == AppLifecycleState.resumed) {
+      controller.setForeground(true);
+      unawaited(_checkUpdate());
+    }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       controller.setForeground(false);
@@ -65,13 +84,86 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (mounted && result != null) unawaited(controller.connect(result));
   }
 
+  void _updateMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _checkUpdate({bool manual = false}) async {
+    if (_checkingUpdate) return;
+    _checkingUpdate = true;
+    try {
+      final update = await _updates.check(manual: manual);
+      if (!mounted) return;
+      setState(() {
+        _availableUpdate = update;
+        if (manual) _dismissedUpdate = null;
+      });
+      if (manual && update == null)
+        _updateMessage('Tienes la última versión disponible.');
+    } on Exception {
+      if (manual && mounted)
+        _updateMessage('No se pudo consultar la versión. Inténtalo más tarde.');
+    } finally {
+      _checkingUpdate = false;
+    }
+  }
+
+  Future<void> _installUpdate(AndroidUpdate update) async {
+    if (_downloadingUpdate) return;
+    setState(() => _downloadingUpdate = true);
+    try {
+      final opened = await _updates.downloadAndInstall(update);
+      if (!opened && mounted) {
+        _updateMessage(
+          'Permite la instalación desde PC Controller, vuelve y toca Actualizar.',
+        );
+      }
+    } on Exception {
+      if (mounted)
+        _updateMessage('No se pudo preparar el APK. Inténtalo más tarde.');
+    } finally {
+      if (mounted) setState(() => _downloadingUpdate = false);
+    }
+  }
+
+  Future<void> _privateAddress(Pc pc) async {
+    final result = await showDialog<Pc>(
+      context: context,
+      builder: (_) => const _Manual(privateAddress: true),
+    );
+    if (mounted && result != null) {
+      unawaited(controller.addPrivateAddress(pc, result));
+    }
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => Scaffold(
       appBar: AppBar(
-        title: Text(
-          controller.connected ? controller.target!.name : 'PC Controller',
+        leadingWidth: 52,
+        leading: Center(
+          child: Image.asset(
+            'assets/pc-controller.png',
+            width: 30,
+            height: 30,
+            excludeFromSemantics: true,
+          ),
+        ),
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              controller.connected ? controller.target!.name : 'PC Controller',
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (controller.connected && controller.activeRoute != null)
+              Text(
+                controller.activeRoute == RouteType.vpn ? 'Red privada' : 'LAN',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+          ],
         ),
         actions: [
           if (controller.connected || controller.connecting)
@@ -90,7 +182,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       ),
       body: SafeArea(
         child: controller.connected
-            ? Remote(controller: controller)
+            ? Remote(
+                key: ValueKey(controller.sessionGeneration),
+                controller: controller,
+              )
             : _devices(context),
       ),
     ),
@@ -98,10 +193,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Widget _devices(BuildContext context) {
     final code = controller.comparison;
-    final endpoints = <String, Pc>{
-      for (final item in controller.saved) item.pc.endpoint: item.pc,
-      for (final item in controller.nearby.values) item.endpoint: item,
-    };
+    final update = _availableUpdate;
+    final endpoints = [
+      for (final item in controller.saved) item.pc,
+      for (final item in controller.nearby.values)
+        if (!controller.hasSavedEndpoint(item)) item,
+    ];
     final colors = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.all(20),
@@ -109,10 +206,39 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Text('Equipos', style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 8),
         Text(
-          'Abre PC Controller en Windows y conecta los dos dispositivos a tu red local.',
+          'Vincula el equipo en casa. Después puedes conectarte por LAN o agregar su dirección privada.',
           style: TextStyle(color: colors.onSurfaceVariant),
         ),
         const SizedBox(height: 24),
+        if (!controller.connecting &&
+            update != null &&
+            update.versionCode != _dismissedUpdate) ...[
+          Text(
+            'Actualización ${update.version} disponible',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          Text(update.notes),
+          if (_downloadingUpdate) const LinearProgressIndicator(),
+          Wrap(
+            spacing: 8,
+            children: [
+              FilledButton(
+                onPressed: _downloadingUpdate
+                    ? null
+                    : () => _installUpdate(update),
+                child: Text(_downloadingUpdate ? 'Descargando…' : 'Actualizar'),
+              ),
+              TextButton(
+                onPressed: _downloadingUpdate
+                    ? null
+                    : () =>
+                          setState(() => _dismissedUpdate = update.versionCode),
+                child: const Text('Más tarde'),
+              ),
+            ],
+          ),
+          const Divider(),
+        ],
         if (controller.connecting) const LinearProgressIndicator(),
         if (controller.connecting || controller.notice != null)
           Padding(
@@ -133,39 +259,53 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               fontWeight: FontWeight.w700,
             ),
           ),
-        for (final pc in endpoints.values)
-          Card(
-            child: ListTile(
-              leading: const Icon(Icons.desktop_windows_outlined),
-              title: Text(pc.name),
-              subtitle: Text(controller.isSaved(pc) ? 'Vinculado' : pc.host),
-              onTap: controller.connecting
-                  ? null
-                  : () => controller.connect(pc),
-              trailing: controller.isSaved(pc)
-                  ? PopupMenuButton<String>(
-                      tooltip: 'Opciones del equipo',
-                      onSelected: (value) {
-                        if (value == 'wake') {
-                          unawaited(controller.wake(pc));
-                        } else {
-                          unawaited(controller.forget(pc));
-                        }
-                      },
-                      itemBuilder: (context) => [
-                        if (controller.canWake(pc))
+        for (final pc in endpoints)
+          Column(
+            children: [
+              ListTile(
+                leading: const Icon(Icons.desktop_windows_outlined),
+                title: Text(pc.name),
+                subtitle: Text(
+                  controller.isSaved(pc)
+                      ? 'Vinculado  ·  ${pc.endpoint}'
+                      : pc.host,
+                ),
+                onTap: controller.connecting
+                    ? null
+                    : () => controller.connect(pc),
+                trailing: controller.isSaved(pc)
+                    ? PopupMenuButton<String>(
+                        tooltip: 'Opciones del equipo',
+                        enabled: !controller.connecting,
+                        onSelected: (value) {
+                          if (value == 'wake') {
+                            unawaited(controller.wake(pc));
+                          } else if (value == 'private') {
+                            unawaited(_privateAddress(pc));
+                          } else {
+                            unawaited(controller.forget(pc));
+                          }
+                        },
+                        itemBuilder: (context) => [
                           const PopupMenuItem(
-                            value: 'wake',
-                            child: Text('Enviar señal de encendido'),
+                            value: 'private',
+                            child: Text('Agregar dirección privada'),
                           ),
-                        const PopupMenuItem(
-                          value: 'forget',
-                          child: Text('Olvidar equipo'),
-                        ),
-                      ],
-                    )
-                  : const Icon(Icons.chevron_right),
-            ),
+                          if (controller.canWake(pc))
+                            const PopupMenuItem(
+                              value: 'wake',
+                              child: Text('Enviar señal de encendido'),
+                            ),
+                          const PopupMenuItem(
+                            value: 'forget',
+                            child: Text('Olvidar equipo'),
+                          ),
+                        ],
+                      )
+                    : const Icon(Icons.chevron_right),
+              ),
+              const Divider(height: 1),
+            ],
           ),
         if (endpoints.isEmpty && !controller.connecting)
           const Padding(
@@ -178,13 +318,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           icon: const Icon(Icons.add),
           label: const Text('Conectar por dirección IP'),
         ),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => _checkUpdate(manual: true),
+            child: const Text('Buscar actualizaciones'),
+          ),
+        ),
       ],
     );
   }
 }
 
 class _Manual extends StatefulWidget {
-  const _Manual();
+  const _Manual({this.privateAddress = false});
+  final bool privateAddress;
   @override
   State<_Manual> createState() => _ManualState();
 }
@@ -206,6 +354,12 @@ class _ManualState extends State<_Manual> {
       setState(() => error = 'Introduce una IP válida con puerto opcional.');
       return;
     }
+    if (widget.privateAddress && !PcRoute.isTailscale(uri.host)) {
+      setState(
+        () => error = 'Introduce la IPv4 de Tailscale del PC (100.64.0.0/10).',
+      );
+      return;
+    }
     Navigator.pop(
       context,
       Pc(uri.host, uri.host, uri.hasPort ? uri.port : 45873),
@@ -220,14 +374,16 @@ class _ManualState extends State<_Manual> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Conectar por IP'),
+    title: Text(
+      widget.privateAddress ? 'Agregar dirección privada' : 'Conectar por IP',
+    ),
     content: TextField(
       controller: field,
       autofocus: true,
       autocorrect: false,
       decoration: InputDecoration(
         labelText: 'Dirección del PC',
-        hintText: '192.168.1.20',
+        hintText: widget.privateAddress ? '100.64.1.20:45873' : '192.168.1.20',
         errorText: error,
       ),
       onSubmitted: (_) => submit(),
@@ -237,149 +393,233 @@ class _ManualState extends State<_Manual> {
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancelar'),
       ),
-      FilledButton(onPressed: submit, child: const Text('Solicitar acceso')),
+      FilledButton(
+        onPressed: submit,
+        child: Text(widget.privateAddress ? 'Verificar y guardar' : 'Conectar'),
+      ),
     ],
   );
 }
 
-class Remote extends StatefulWidget {
+class Remote extends StatelessWidget {
   const Remote({super.key, required this.controller});
   final Controller controller;
 
-  @override
-  State<Remote> createState() => _RemoteState();
-}
-
-class _RemoteState extends State<Remote> {
-  int panel = 0;
-
-  Future<void> _keyboard() async {
-    final value = await showDialog<String>(
-      context: context,
-      builder: (context) => const _Keyboard(),
-    );
-    if (value != null && value.isNotEmpty) widget.controller.text(value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.controller;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(
-                value: 0,
-                label: Text('Touchpad'),
-                icon: Icon(Icons.touch_app_outlined),
-              ),
-              ButtonSegment(
-                value: 1,
-                label: Text('Multimedia'),
-                icon: Icon(Icons.music_note_outlined),
-              ),
-              ButtonSegment(
-                value: 2,
-                label: Text('Más'),
-                icon: Icon(Icons.apps),
-              ),
-            ],
-            selected: {panel},
-            onSelectionChanged: (value) => setState(() => panel = value.first),
-          ),
-          if (c.notice != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                c.notice!,
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-            ),
-          const SizedBox(height: 12),
-          if (panel == 0) ...[
-            Expanded(child: TouchSurface(controller: c)),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => c.button('left'),
-                    child: const Text('Clic izquierdo'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton(
-                    onPressed: () => c.button('right'),
-                    child: const Text('Clic derecho'),
-                  ),
-                ),
-              ],
-            ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  TextButton.icon(
-                    onPressed: _keyboard,
-                    icon: const Icon(Icons.keyboard_outlined),
-                    label: const Text('Escribir'),
-                  ),
-                  for (final (label, key) in [
-                    ('Enter', 'enter'),
-                    ('Tab', 'tab'),
-                    ('Esc', 'escape'),
-                    ('Borrar', 'backspace'),
-                    ('←', 'left'),
-                    ('↑', 'up'),
-                    ('↓', 'down'),
-                    ('→', 'right'),
-                  ])
-                    TextButton(onPressed: () => c.key(key), child: Text(label)),
-                ],
-              ),
-            ),
-          ] else if (panel == 1)
-            Expanded(
-              child: ListView(
-                children: [
-                  const SizedBox(height: 12),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 8,
-                    children: [
-                      for (final (label, icon, action) in [
-                        ('Anterior', Icons.skip_previous, 'previous'),
-                        ('Reproducir / pausar', Icons.play_arrow, 'playPause'),
-                        ('Siguiente', Icons.skip_next, 'next'),
-                        ('Bajar volumen', Icons.volume_down, 'volumeDown'),
-                        ('Silenciar', Icons.volume_off, 'mute'),
-                        ('Subir volumen', Icons.volume_up, 'volumeUp'),
-                      ])
-                        IconButton.filledTonal(
-                          tooltip: label,
-                          onPressed: () => c.media(action),
-                          icon: Icon(icon),
-                        ),
-                    ],
-                  ),
-                  SwitchListTile(
-                    title: const Text('Usar botones de volumen del teléfono'),
-                    value: c.volumeButtons,
-                    onChanged: c.setVolumeButtons,
-                  ),
-                ],
-              ),
-            )
-          else
-            Expanded(child: _MorePanel(controller: c)),
-        ],
+  void _keyboard(BuildContext context) {
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => _Keyboard(controller: controller),
       ),
     );
   }
+
+  void _sheet(BuildContext context, WidgetBuilder builder) {
+    unawaited(
+      showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        constraints: const BoxConstraints(maxWidth: 520),
+        builder: builder,
+      ),
+    );
+  }
+
+  Widget _icon(String label, IconData icon, VoidCallback onPressed) => Expanded(
+    child: IconButton(
+      tooltip: label,
+      onPressed: onPressed,
+      icon: Icon(icon, size: 21),
+    ),
+  );
+
+  Widget _tool(String label, IconData icon, VoidCallback onPressed) => Expanded(
+    child: InkWell(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(4),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 21),
+            const SizedBox(height: 3),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final c = controller;
+    final colors = Theme.of(context).colorScheme;
+    final grille = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: TextButton(
+                onPressed: () => c.button('left'),
+                child: const Text('Izquierdo'),
+              ),
+            ),
+            const SizedBox(height: 24, child: VerticalDivider(width: 1)),
+            Expanded(
+              child: TextButton(
+                onPressed: () => c.button('right'),
+                child: const Text('Derecho'),
+              ),
+            ),
+          ],
+        ),
+        const Divider(height: 1),
+        Row(
+          children: [
+            _icon('Atrás', Icons.arrow_back, () => c.shortcut('browserBack')),
+            _icon(
+              'Adelante',
+              Icons.arrow_forward,
+              () => c.shortcut('browserForward'),
+            ),
+            _icon('Recargar', Icons.refresh, () => c.shortcut('browserReload')),
+            _icon('Siguiente pestaña', Icons.tab, () => c.shortcut('nextTab')),
+            _icon(
+              'Cambiar de app',
+              Icons.layers_outlined,
+              () => c.shortcut('switchApp'),
+            ),
+          ],
+        ),
+        const Divider(height: 1),
+        Row(
+          children: [
+            _icon(
+              'Pista anterior',
+              Icons.skip_previous,
+              () => c.media('previous'),
+            ),
+            _icon(
+              'Reproducir o pausar',
+              Icons.play_circle_outline,
+              () => c.media('playPause'),
+            ),
+            _icon('Pista siguiente', Icons.skip_next, () => c.media('next')),
+            const SizedBox(height: 24, child: VerticalDivider(width: 1)),
+            _icon(
+              'Silenciar',
+              Icons.volume_off_outlined,
+              () => c.media('mute'),
+            ),
+            _icon('Bajar volumen', Icons.remove, () => c.media('volumeDown')),
+            _icon('Subir volumen', Icons.add, () => c.media('volumeUp')),
+          ],
+        ),
+        const Divider(height: 1),
+        Row(
+          children: [
+            _tool('Teclado', Icons.keyboard_outlined, () => _keyboard(context)),
+            _tool(
+              'Portapapeles',
+              Icons.content_paste,
+              () => _sheet(context, (_) => _ClipboardPanel(controller: c)),
+            ),
+            _tool(
+              'Más',
+              Icons.grid_view_outlined,
+              () => _sheet(context, (_) => _MorePanel(controller: c)),
+            ),
+          ],
+        ),
+        if (c.notice != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                c.notice!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: colors.onSurfaceVariant),
+              ),
+            ),
+          ),
+      ],
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: LayoutBuilder(
+        builder: (context, viewport) {
+          final pad = TouchSurface(controller: c);
+          if (viewport.maxWidth >= 500 &&
+              viewport.maxWidth > viewport.maxHeight * 1.4) {
+            return Row(
+              children: [
+                Expanded(child: pad),
+                const SizedBox(width: 20),
+                SizedBox(
+                  width: 280,
+                  child: SingleChildScrollView(child: grille),
+                ),
+              ],
+            );
+          }
+          if (viewport.maxHeight < 415 ||
+              MediaQuery.textScalerOf(context).scale(16) > 22) {
+            return SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(height: 180, width: double.infinity, child: pad),
+                  grille,
+                ],
+              ),
+            );
+          }
+          return Column(
+            children: [
+              Expanded(child: pad),
+              grille,
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ClipboardPanel extends StatelessWidget {
+  const _ClipboardPanel({required this.controller});
+  final Controller controller;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text('Portapapeles', style: Theme.of(context).textTheme.titleMedium),
+        ListTile(
+          leading: const Icon(Icons.upload_outlined),
+          title: const Text('Enviar texto al PC'),
+          onTap: () {
+            Navigator.pop(context);
+            unawaited(controller.sendClipboard());
+          },
+        ),
+        ListTile(
+          leading: const Icon(Icons.download_outlined),
+          title: const Text('Copiar texto del PC'),
+          onTap: () {
+            Navigator.pop(context);
+            controller.receiveClipboard();
+          },
+        ),
+      ],
+    ),
+  );
 }
 
 class _MorePanel extends StatelessWidget {
@@ -387,7 +627,12 @@ class _MorePanel extends StatelessWidget {
   final Controller controller;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) => _content(context),
+  );
+
+  Widget _content(BuildContext context) {
     final actionLabel = switch (controller.powerAction) {
       'shutdown' => 'Apagar',
       'restart' => 'Reiniciar',
@@ -395,6 +640,13 @@ class _MorePanel extends StatelessWidget {
       _ => null,
     };
     return ListView(
+      shrinkWrap: true,
+      padding: EdgeInsets.fromLTRB(
+        20,
+        0,
+        20,
+        16 + MediaQuery.paddingOf(context).bottom,
+      ),
       children: [
         Text(
           'Navegación y atajos',
@@ -404,15 +656,10 @@ class _MorePanel extends StatelessWidget {
           spacing: 8,
           children: [
             for (final (label, value) in [
-              ('Atrás', 'browserBack'),
-              ('Adelante', 'browserForward'),
-              ('Recargar', 'browserReload'),
               ('Nueva pestaña', 'newTab'),
-              ('Siguiente pestaña', 'nextTab'),
               ('Cerrar pestaña', 'closeTab'),
               ('Diapositiva anterior', 'previousSlide'),
               ('Diapositiva siguiente', 'nextSlide'),
-              ('Cambiar de app', 'switchApp'),
             ])
               OutlinedButton(
                 onPressed: () => controller.shortcut(value),
@@ -420,23 +667,19 @@ class _MorePanel extends StatelessWidget {
               ),
           ],
         ),
-        const Divider(height: 26),
-        Text('Portapapeles', style: Theme.of(context).textTheme.titleMedium),
-        Wrap(
-          spacing: 8,
-          children: [
-            OutlinedButton(
-              onPressed: controller.sendClipboard,
-              child: const Text('Enviar texto al PC'),
-            ),
-            OutlinedButton(
-              onPressed: controller.receiveClipboard,
-              child: const Text('Copiar texto del PC'),
-            ),
-          ],
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Usar botones de volumen del teléfono'),
+          value: controller.volumeButtons,
+          onChanged: controller.setVolumeButtons,
         ),
         const Divider(height: 26),
         Text('Energía', style: Theme.of(context).textTheme.titleMedium),
+        if (controller.notice != null)
+          Text(
+            controller.notice!,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         if (actionLabel != null) ...[
           Text(
             '¿$actionLabel ${controller.target!.name}? Guarda primero el trabajo abierto.',
@@ -454,7 +697,11 @@ class _MorePanel extends StatelessWidget {
               ),
             ],
           ),
-        ] else
+        ] else if (controller.powerEnabled == false)
+          const Text(
+            'Activa los controles de energía en PC Controller para Windows.',
+          )
+        else
           Wrap(
             spacing: 8,
             children: [
@@ -464,7 +711,9 @@ class _MorePanel extends StatelessWidget {
                 ('Apagar', 'shutdown'),
               ])
                 OutlinedButton(
-                  onPressed: () => controller.preparePower(value),
+                  onPressed: controller.connected
+                      ? () => controller.preparePower(value)
+                      : null,
                   child: Text(label),
                 ),
             ],
@@ -475,36 +724,122 @@ class _MorePanel extends StatelessWidget {
 }
 
 class _Keyboard extends StatefulWidget {
-  const _Keyboard();
+  const _Keyboard({required this.controller});
+  final Controller controller;
   @override
   State<_Keyboard> createState() => _KeyboardState();
 }
 
 class _KeyboardState extends State<_Keyboard> {
   final field = TextEditingController();
+  String _previousText = '';
+  late bool _connected;
+
+  @override
+  void initState() {
+    super.initState();
+    _connected = widget.controller.connected;
+    widget.controller.addListener(_connectionChanged);
+    field.addListener(_sendChanges);
+  }
+
+  void _connectionChanged() {
+    final connected = widget.controller.connected;
+    if (_connected == connected) return;
+    setState(() => _connected = connected);
+    _previousText = '';
+    field.clear();
+  }
+
+  void _sendChanges() {
+    final text = field.text;
+    if (!_connected || text == _previousText) return;
+
+    // The remote caret stays at the end of the text sent by this dialog.
+    final old = _previousText.characters.toList(growable: false);
+    final updated = text.characters.toList(growable: false);
+    var shared = 0;
+    while (shared < old.length &&
+        shared < updated.length &&
+        old[shared] == updated[shared]) {
+      shared++;
+    }
+    _previousText = text;
+    for (var i = shared; i < old.length; i++) {
+      widget.controller.key('backspace');
+    }
+    _sendText(updated.skip(shared).join());
+  }
+
+  void _sendText(String text) {
+    var chunk = StringBuffer();
+    for (final rune in text.runes) {
+      final size = rune > 0xffff ? 2 : 1;
+      if (chunk.length + size > 512) {
+        widget.controller.text(chunk.toString());
+        chunk = StringBuffer();
+      }
+      chunk.writeCharCode(rune);
+    }
+    if (chunk.isNotEmpty) widget.controller.text(chunk.toString());
+  }
+
+  void _sendKey(String key) {
+    // Navigation and editing keys can move the caret outside the tracked text.
+    _previousText = '';
+    field.clear();
+    widget.controller.key(key);
+  }
+
   @override
   void dispose() {
+    widget.controller.removeListener(_connectionChanged);
     field.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Escribir en el PC'),
-    content: TextField(
-      controller: field,
-      autofocus: true,
-      maxLength: 256,
-      maxLines: 3,
+    title: const Text('Teclado en vivo'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: field,
+          autofocus: true,
+          enabled: _connected,
+          decoration: InputDecoration(
+            hintText: _connected ? 'Escribe aquí' : 'PC desconectado',
+          ),
+          minLines: 1,
+          maxLines: 3,
+        ),
+        Wrap(
+          spacing: 4,
+          children: [
+            for (final (label, key) in [
+              ('Enter', 'enter'),
+              ('Tab', 'tab'),
+              ('Esc', 'escape'),
+              ('Borrar', 'backspace'),
+              ('←', 'left'),
+              ('↑', 'up'),
+              ('↓', 'down'),
+              ('→', 'right'),
+            ])
+              TextButton(
+                onPressed: _connected ? () => _sendKey(key) : null,
+                child: Text(label),
+              ),
+          ],
+        ),
+      ],
     ),
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Cancelar'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context, field.text),
-        child: const Text('Enviar'),
+        child: const Text('Cerrar'),
       ),
     ],
   );
@@ -611,15 +946,39 @@ class _TouchSurfaceState extends State<TouchSurface> {
       onPointerCancel: (event) => up(event.pointer, canceled: true),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: color.surfaceContainerHigh,
+          color: const Color(0xFF151F2D),
           border: Border.all(color: color.outlineVariant),
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(6),
         ),
-        child: Center(
-          child: Text(
-            'Desliza para mover el cursor',
-            style: TextStyle(color: color.onSurfaceVariant),
-          ),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 12,
+              left: 12,
+              child: Text(
+                'TOUCHPAD',
+                style: TextStyle(
+                  letterSpacing: 2,
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  color: color.onSurfaceVariant,
+                ),
+              ),
+            ),
+            const Center(
+              child: Icon(Icons.add, size: 23, color: Color(0xFF9EBBE3)),
+            ),
+            Positioned(
+              bottom: 10,
+              left: 12,
+              right: 12,
+              child: Text(
+                'Dos dedos para desplazar',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: color.onSurfaceVariant, fontSize: 12),
+              ),
+            ),
+          ],
         ),
       ),
     );
