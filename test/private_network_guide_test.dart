@@ -1,9 +1,51 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pc_controller/controller.dart';
+import 'package:pc_controller/main.dart';
 import 'package:pc_controller/private_network_guide.dart';
 
 void main() {
+  testWidgets(
+    'Compartir datos permite buscar el PC y abrir la conexión por IP',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 600);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      const platform = MethodChannel('pc_controller/platform');
+      var discoveries = 0;
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        if (call.method == 'discover') discoveries++;
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      await tester.pumpWidget(const PcControllerApp());
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Compartir datos'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Punto de acceso Wi-Fi'), findsOneWidget);
+      expect(find.textContaining('Dirección local'), findsOneWidget);
+      await tester.tap(find.text('Buscar mi PC'));
+      await tester.pumpAndSettle();
+      expect(find.text('Compartir datos con el PC'), findsNothing);
+      expect(discoveries, 2);
+
+      await tester.tap(find.text('Compartir datos'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Conectar por IP'));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(TextField, 'Dirección del PC'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('explica cómo vincular sin pedir una IP antes de tiempo', (
     tester,
   ) async {

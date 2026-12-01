@@ -79,11 +79,11 @@ class _PrivateNetworkGuideState extends State<PrivateNetworkGuide> {
             ),
             const SizedBox(height: 8),
             const Text(
-              '2. En PC Controller para Windows, abre Configurar red privada, elige Tailscale y guarda. Copia la dirección privada que muestra el PC.',
+              '2. En PC Controller para Windows, abre Configurar conexión, elige Tailscale y guarda. Copia la dirección privada que muestra el PC.',
             ),
             const SizedBox(height: 8),
             const Text(
-              '3. Vincula el PC por Wi-Fi de casa y guarda aquí su dirección privada. Luego apaga el Wi-Fi del celular, conéctate de nuevo y comprueba que el mando diga «Red privada».',
+              '3. Vincula el PC en una red local y guarda aquí su dirección privada. Luego apaga el Wi-Fi del celular, conéctate de nuevo y comprueba que el mando diga «Red privada».',
             ),
             const SizedBox(height: 16),
             if (selected == null) ...[

@@ -4,6 +4,8 @@
 
 Instala la versión 0.5.0 en ambas apps para tener control táctil directo y mayor fluidez. Al salir o enviar la app al segundo plano se descarta la última imagen y se detiene la captura.
 
+Desde la v0.6.0 Android conserva un identificador aleatorio de la instalación. Conecta una vez a tu agente actualizado de Windows para asociarlo con el vínculo actual. Windows puede reconocer la misma instalación al volver a vincular y mantener el alias que le hayas puesto.
+
 Flutter proporciona la interfaz y los gestos. Kotlin integra el descubrimiento por DNS-SD y los botones físicos de volumen. La app se comunica con [PC Controller para Windows](https://github.com/JDGC2002/pc-controller-desktop) por WebSocket cifrado en la red local.
 
 ## Probar
@@ -11,9 +13,14 @@ Flutter proporciona la interfaz y los gestos. Kotlin integra el descubrimiento p
 1. Abre el ejecutable de PC Controller en Windows. Conecta el teléfono a la misma red y abre la app.
 2. Toca el nombre de tu PC. También puedes elegir **Conectar por dirección IP** e introducir la dirección y el puerto de la ventana de Windows. El puerto predeterminado es `45873`.
 3. Comprueba que los códigos coincidan y pulsa **Aceptar** en Windows. Las siguientes conexiones usan el vínculo guardado.
-4. Debajo del touchpad están los clics, los atajos del navegador y los controles multimedia. **Teclado** abre el campo de escritura dentro del mando. El texto y las correcciones se envían al PC al escribir, con el touchpad a mano cuando hay espacio. **Portapapeles** y **Más** quedan en la misma barra.
+4. En el borde superior del touchpad están **Nueva pestaña**, **Cerrar pestaña**, **Siguiente pestaña** (`Ctrl+Tab`), **Ventanas abiertas** y **Ver pantalla**. **Ventanas abiertas** deja abierto el selector de Windows. Usa el touchpad para elegir una ventana.
+5. Debajo del touchpad están los clics, los atajos del navegador y los controles multimedia. **Teclado** envía el texto y las correcciones al PC mientras escribes. El icono del teléfono en esa misma barra activa los botones físicos de volumen del celular para controlar el PC.
 
-Antes de usar energía, activa **Permitir controles de energía** en Windows. La app pide confirmación antes de enviar la orden. El encendido por Wake-on-LAN aparece en las opciones del equipo recordado tras una conexión al PC por su dirección Ethernet IPv4. Depende de la tarjeta de red, del firmware y del estado de energía.
+Activa **Permitir controles de energía** en Windows. En el mando, abre **Energía**, toca el icono para reiniciar, suspender o apagar y confirma la orden. El encendido por Wake-on-LAN aparece en las opciones del equipo recordado tras una conexión al PC por su dirección Ethernet IPv4. Depende de la tarjeta de red, del firmware y del estado de energía.
+
+## Compartir datos con el PC
+
+Activa **Punto de acceso Wi-Fi** en Android y conecta Windows al Wi-Fi que crea el celular. Abre PC Controller en ambos. En Android toca **Equipos → Compartir datos → Buscar mi PC**. Si no aparece, usa **Conectar por IP** y escribe la **Dirección local** de PC Controller en Windows. El vínculo anterior sirve en esta red.
 
 ## Usar el mando desde otra red
 

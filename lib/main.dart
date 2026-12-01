@@ -43,6 +43,8 @@ class Home extends StatefulWidget {
   State<Home> createState() => _HomeState();
 }
 
+enum _HotspotAction { discover, connectByIp }
+
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   late final Controller controller;
   final _updates = AndroidUpdates();
@@ -84,6 +86,48 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       builder: (_) => const _Manual(),
     );
     if (mounted && result != null) unawaited(controller.connect(result));
+  }
+
+  Future<void> _hotspotGuide() async {
+    final action = await showDialog<_HotspotAction>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Compartir datos con el PC'),
+        scrollable: true,
+        content: const Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('1. En el celular, activa Punto de acceso Wi-Fi.'),
+            SizedBox(height: 8),
+            Text('2. En Windows, conéctate a ese Wi-Fi y abre PC Controller.'),
+            SizedBox(height: 8),
+            Text('3. Aquí toca Buscar mi PC y elige tu equipo.'),
+            SizedBox(height: 12),
+            Text(
+              'Si no aparece, toca Conectar por IP y escribe lo que dice Dirección local en la app de Windows.',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, _HotspotAction.connectByIp),
+            child: const Text('Conectar por IP'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, _HotspotAction.discover),
+            child: const Text('Buscar mi PC'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _HotspotAction.discover:
+        controller.discover();
+      case _HotspotAction.connectByIp:
+        await _manual();
+    }
   }
 
   void _updateMessage(String message) {
@@ -228,17 +272,24 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Text('Equipos', style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 8),
         Text(
-          'Vincula tu PC en la red de casa.',
+          'Conecta el PC y el celular a la misma red.',
           style: TextStyle(color: colors.onSurfaceVariant),
         ),
         const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: controller.connecting ? null : _privateGuide,
-            icon: const Icon(Icons.vpn_lock_outlined),
-            label: const Text('Configurar red privada'),
-          ),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              onPressed: controller.connecting ? null : _hotspotGuide,
+              icon: const Icon(Icons.wifi_tethering),
+              label: const Text('Compartir datos'),
+            ),
+            TextButton.icon(
+              onPressed: controller.connecting ? null : _privateGuide,
+              icon: const Icon(Icons.vpn_lock_outlined),
+              label: const Text('Configurar red privada'),
+            ),
+          ],
         ),
         const SizedBox(height: 12),
         if (!controller.connecting &&
