@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:pc_controller/controller.dart';
 import 'package:pc_controller/main.dart';
+import 'package:pc_controller/monitor_view.dart';
 
 class _RemoteController extends Controller {
   final actions = <String>[];
@@ -51,20 +53,121 @@ void main() {
       ),
     );
     await tester.tap(find.text('Ver pantalla'));
-    await tester.pump();
-    expect(find.text('Cargando pantalla…'), findsOneWidget);
-    expect(find.byType(TouchSurface).hitTestable(), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(find.text('Conectando con el monitor…'), findsOneWidget);
+    expect(find.byType(MonitorView), findsOneWidget);
+    expect(find.byType(TouchSurface).hitTestable(), findsNothing);
     controller.screenPreview.deny(1, 'Autoriza la vista en Windows.');
     await tester.pump();
     expect(find.text('Autoriza la vista en Windows.'), findsOneWidget);
-    expect(find.text('Cargando pantalla…'), findsNothing);
-    await tester.tap(find.text('Ver pantalla'));
+    expect(find.text('Conectando con el monitor…'), findsNothing);
+    await tester.tap(find.text('Reintentar'));
     await tester.pump();
-    await tester.tap(find.text('Ocultar pantalla'));
-    await tester.pump();
+    await tester.tap(find.byTooltip('Salir del modo monitor'));
+    await tester.pumpAndSettle();
     expect(controller.screenPreview.image, isNull);
+    expect(controller.screenPreview.active, isFalse);
     expect(find.byTooltip('Reproducir o pausar').hitTestable(), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('solicita horizontal y restaura la orientación al salir', (
+    tester,
+  ) async {
+    final controller = _RemoteController()..connected = true;
+    addTearDown(controller.dispose);
+    final orientations = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        if (call.method == 'SystemChrome.setPreferredOrientations') {
+          orientations.add(call.arguments);
+        }
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: Remote(controller: controller)),
+      ),
+    );
+    controller.screenPreview.configure(
+      Uri.parse('wss://10.0.2.2/control'),
+      'test-pin',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: Remote(controller: controller)),
+      ),
+    );
+    await tester.tap(find.text('Ver pantalla'));
+    await tester.pumpAndSettle();
+    expect(orientations.first, [
+      'DeviceOrientation.landscapeLeft',
+      'DeviceOrientation.landscapeRight',
+    ]);
+    await tester.tap(find.byTooltip('Salir del modo monitor'));
+    await tester.pumpAndSettle();
+    expect(orientations.last, isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('el toque directo, el arrastre y el scroll respetan la imagen', (
+    tester,
+  ) async {
+    final actions = <(String, int, int, int?)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              height: 200,
+              child: MonitorSurface(
+                enabled: true,
+                send: (phase, x, y, {delta}) =>
+                    actions.add((phase, x, y, delta)),
+                onTouch: () {},
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final surface = find.byType(MonitorSurface);
+    final center = tester.getCenter(surface);
+    await tester.tapAt(center);
+    expect(actions.single, ('click', 32768, 32768, null));
+    await tester.tapAt(center + const Offset(210, 0));
+    expect(actions, hasLength(1));
+    final hold = await tester.startGesture(center);
+    await tester.pump(const Duration(milliseconds: 430));
+    await hold.up();
+    expect(actions.last.$1, 'right');
+
+    final drag = await tester.startGesture(center);
+    await drag.moveBy(const Offset(55, 0));
+    await tester.pump(const Duration(milliseconds: 17));
+    await drag.moveBy(const Offset(400, 0));
+    await drag.up();
+    expect(actions.skip(2).map((action) => action.$1), ['down', 'move', 'up']);
+    expect(actions.last.$2, 65535);
+
+    final first = await tester.startGesture(center);
+    final second = await tester.startGesture(center + const Offset(40, 0));
+    await first.moveBy(const Offset(0, -60));
+    await second.moveBy(const Offset(0, -60));
+    await first.up();
+    await second.up();
+    expect(actions.skip(5).map((action) => action.$1), ['scroll', 'scroll']);
+    expect(actions.last.$4, -120);
   });
 
   testWidgets('el teclado envía cambios y correcciones en vivo', (

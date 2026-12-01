@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
-import 'package:flutter/painting.dart';
 
 class ScreenPreview extends ChangeNotifier {
-  static const _maxFrameBytes = 128 * 1024;
+  static const _maxFrameBytes = 384 * 1024;
   Uri? _uri;
   String? _pin;
   int _request = 0;
@@ -17,14 +17,16 @@ class ScreenPreview extends ChangeNotifier {
   Timer? _ticketDeadline;
   HttpClient? _client;
   WebSocket? _socket;
-  ImageProvider? _image;
-  ImageProvider? get image => _image;
+  ui.Image? _image;
+  ui.Image? get image => _image;
   String? message;
   bool get supported => _uri != null;
+  bool directControl = false;
 
-  void configure(Uri controlUri, String pin) {
+  void configure(Uri controlUri, String pin, {bool monitor = false}) {
     _uri = controlUri.replace(path: '/preview');
     _pin = pin;
+    directControl = monitor;
   }
 
   int begin() {
@@ -90,14 +92,17 @@ class ScreenPreview extends ChangeNotifier {
             data[1] != 216) {
           break;
         }
-        _clearImage();
-        _image = ResizeImage(
-          MemoryImage(data is Uint8List ? data : Uint8List.fromList(data)),
-          width: 640,
-          height: 640,
-          policy: ResizeImagePolicy.fit,
+        final frame = await _decode(
+          data is Uint8List ? data : Uint8List.fromList(data),
         );
+        if (request != _request) {
+          frame.dispose();
+          return;
+        }
+        _image?.dispose();
+        _image = frame;
         notifyListeners();
+        if (directControl && request == _request) socket.add(const [0]);
       }
     } on Exception {
       // The control socket has its own lifecycle.
@@ -118,21 +123,39 @@ class ScreenPreview extends ChangeNotifier {
     unawaited(socket?.close().then<void>((_) {}, onError: (_) {}));
     _client?.close(force: true);
     _client = null;
-    _clearImage();
+    _image?.dispose();
+    _image = null;
     _active = false;
     message = reason;
     notifyListeners();
   }
 
-  void _clearImage() {
-    final previous = _image;
-    if (previous != null) unawaited(previous.evict());
-    _image = null;
+  static Future<ui.Image> _decode(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    try {
+      final descriptor = await ui.ImageDescriptor.encoded(buffer);
+      try {
+        if (descriptor.width > 1280 || descriptor.height > 1280) {
+          throw const FormatException('Tamaño de pantalla no válido');
+        }
+        final codec = await descriptor.instantiateCodec();
+        try {
+          return (await codec.getNextFrame()).image;
+        } finally {
+          codec.dispose();
+        }
+      } finally {
+        descriptor.dispose();
+      }
+    } finally {
+      buffer.dispose();
+    }
   }
 
   void reset() {
     _uri = null;
     _pin = null;
+    directControl = false;
     stop();
   }
 }

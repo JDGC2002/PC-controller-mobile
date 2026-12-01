@@ -635,7 +635,11 @@ class Controller extends ChangeNotifier {
         connecting = false;
         connected = true;
         if (capabilities is Map && capabilities['preview'] == true) {
-          screenPreview.configure(Pc(pc.name, route.host, route.port).uri, pin);
+          screenPreview.configure(
+            Pc(pc.name, route.host, route.port).uri,
+            pin,
+            monitor: capabilities['monitor'] == true,
+          );
         }
         _heartbeat = Timer.periodic(
           const Duration(seconds: 3),
@@ -949,8 +953,23 @@ class Controller extends ChangeNotifier {
       screenPreview.stop();
       _control({'type': 'preview.stop'});
     } else {
-      _control({'type': 'preview.start', 'id': screenPreview.begin()});
+      _control({
+        'type': 'preview.start',
+        'id': screenPreview.begin(),
+        if (screenPreview.directControl) 'mode': 'monitor',
+      });
     }
+  }
+
+  void monitorPointer(String phase, int x, int y, {int? delta}) {
+    if (!screenPreview.directControl || !screenPreview.active) return;
+    _control({
+      'type': 'monitor.pointer',
+      'phase': phase,
+      'x': x,
+      'y': y,
+      'delta': ?delta,
+    });
   }
 
   void move(int dx, int dy) =>

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
+import 'monitor_view.dart';
 import 'private_network_guide.dart';
 import 'updates.dart';
 
@@ -421,9 +422,28 @@ class Remote extends StatefulWidget {
 
 class _RemoteState extends State<Remote> {
   Controller get controller => widget.controller;
-  bool expandedPreview = false;
   bool typing = false;
   final keyboard = GlobalKey<_KeyboardState>();
+
+  void _openMonitor() {
+    final connectedController = controller;
+    final monitorKeyboard = GlobalKey<_KeyboardState>();
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => MonitorView(
+            controller: connectedController,
+            keyboard: (close) => _Keyboard(
+              key: monitorKeyboard,
+              controller: connectedController,
+              onClose: close,
+            ),
+            onPointerDown: () => monitorKeyboard.currentState?.resetInput(),
+          ),
+        ),
+      ),
+    );
+  }
 
   void _sheet(BuildContext context, WidgetBuilder builder) {
     unawaited(
@@ -562,89 +582,14 @@ class _RemoteState extends State<Remote> {
         builder: (context, viewport) {
           final pad = Column(
             children: [
-              if (c.screenPreview.supported &&
-                  (!typing || viewport.maxHeight >= 330))
-                ListenableBuilder(
-                  listenable: c.screenPreview,
-                  builder: (context, _) {
-                    final preview = c.screenPreview;
-                    final image = preview.image;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Align(
-                                alignment: Alignment.centerLeft,
-                                child: TextButton.icon(
-                                  onPressed: () {
-                                    if (!preview.active && expandedPreview) {
-                                      setState(() => expandedPreview = false);
-                                    }
-                                    c.togglePreview();
-                                  },
-                                  icon: const Icon(
-                                    Icons.monitor_outlined,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    preview.active
-                                        ? 'Ocultar pantalla'
-                                        : 'Ver pantalla',
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (preview.active && image != null)
-                              IconButton(
-                                tooltip: expandedPreview
-                                    ? 'Reducir vista'
-                                    : 'Ampliar vista',
-                                onPressed: () => setState(
-                                  () => expandedPreview = !expandedPreview,
-                                ),
-                                icon: Icon(
-                                  expandedPreview
-                                      ? Icons.close_fullscreen
-                                      : Icons.open_in_full,
-                                ),
-                              ),
-                          ],
-                        ),
-                        if (preview.active)
-                          SizedBox(
-                            height:
-                                (viewport.maxHeight *
-                                        (expandedPreview && !typing
-                                            ? 0.42
-                                            : 0.24))
-                                    .clamp(
-                                      38.0,
-                                      expandedPreview ? 360.0 : 176.0,
-                                    )
-                                    .toDouble(),
-                            child: image == null
-                                ? const Center(
-                                    child: Text('Cargando pantalla…'),
-                                  )
-                                : Image(
-                                    image: image,
-                                    fit: BoxFit.contain,
-                                    excludeFromSemantics: true,
-                                    errorBuilder: (_, _, _) => const Center(
-                                      child: Text('Imagen no disponible'),
-                                    ),
-                                  ),
-                          )
-                        else if (preview.message case final message?)
-                          Text(
-                            message,
-                            style: TextStyle(color: colors.onSurfaceVariant),
-                          ),
-                      ],
-                    );
-                  },
+              if (c.screenPreview.supported && !typing)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _openMonitor,
+                    icon: const Icon(Icons.monitor_outlined),
+                    label: const Text('Ver pantalla'),
+                  ),
                 ),
               Expanded(
                 child: Listener(
@@ -690,7 +635,7 @@ class _RemoteState extends State<Remote> {
               ],
             );
           }
-          if (viewport.maxHeight < (c.screenPreview.supported ? 535 : 415) ||
+          if (viewport.maxHeight < (c.screenPreview.supported ? 465 : 415) ||
               MediaQuery.textScalerOf(context).scale(16) > 22) {
             return Column(
               children: [
@@ -699,7 +644,7 @@ class _RemoteState extends State<Remote> {
                     child: Column(
                       children: [
                         SizedBox(
-                          height: c.screenPreview.supported ? 324 : 180,
+                          height: c.screenPreview.supported ? 228 : 180,
                           width: double.infinity,
                           child: pad,
                         ),
