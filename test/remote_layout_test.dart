@@ -8,6 +8,14 @@ import 'package:pc_controller/monitor_view.dart';
 
 class _RemoteController extends Controller {
   final actions = <String>[];
+  final pointerActions = <String>[];
+
+  @override
+  void button(String button, [String phase = 'click']) =>
+      pointerActions.add('$button:$phase');
+
+  @override
+  void move(int dx, int dy) => pointerActions.add('move:$dx,$dy');
 
   @override
   void shortcut(String action) => actions.add(action);
@@ -48,6 +56,109 @@ class _RemoteController extends Controller {
 }
 
 void main() {
+  testWidgets(
+    'el segundo toque arrastra y el clic izquierdo admite otro dedo',
+    (tester) async {
+      final controller = _RemoteController()..connected = true;
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: Remote(controller: controller)),
+        ),
+      );
+      final position = tester.getCenter(find.byType(TouchSurface));
+      await tester.tapAt(position);
+      final second = await tester.startGesture(position);
+      await second.moveBy(const Offset(20, 0));
+      await tester.pump(const Duration(milliseconds: 20));
+      await second.up();
+      expect(controller.pointerActions, [
+        'left:click',
+        'left:down',
+        'move:27,0',
+        'left:up',
+      ]);
+
+      controller.pointerActions.clear();
+      final hold = await tester.startGesture(
+        tester.getCenter(find.text('Izquierdo')),
+      );
+      final pad = await tester.startGesture(position);
+      await pad.moveBy(const Offset(4, 0));
+      await pad.up();
+      expect(controller.pointerActions, ['left:down', 'move:5,0']);
+      expect(controller.leftHeld, isTrue);
+      await hold.cancel();
+      expect(controller.pointerActions.last, 'left:up');
+      expect(controller.leftHeld, isFalse);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'el monitor mide la vista, cambia de pantalla y conserva el menú de volumen',
+    (tester) async {
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(1360, 640);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final controller = _RemoteController()..connected = true;
+      addTearDown(controller.dispose);
+      final preview = controller.screenPreview;
+      preview.configure(
+        Uri.parse('wss://10.0.2.2/control'),
+        'test-pin',
+        monitor: true,
+        adaptive: true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: Remote(controller: controller)),
+        ),
+      );
+      await tester.tap(find.byTooltip('Ver pantalla'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(preview.viewport, (1184, 640));
+      final firstRequest = preview.requestId;
+      const displays = [
+        {'id': '1', 'index': 1, 'primary': true, 'width': 1920, 'height': 1080},
+        {
+          'id': '2',
+          'index': 2,
+          'primary': false,
+          'width': 1080,
+          'height': 1920,
+        },
+      ];
+      preview.acceptDisplays(firstRequest, '1', displays, blocked: false);
+      await tester.tap(find.byTooltip('Elegir monitor'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.ancestor(
+          of: find.textContaining('Monitor 2'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is CheckedPopupMenuItem<String>,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(preview.requestId, greaterThan(firstRequest));
+      preview.acceptDisplays(preview.requestId, '2', displays, blocked: false);
+      preview.acceptDisplays(firstRequest, '1', displays, blocked: false);
+      expect(preview.selectedDisplay, '2');
+
+      await tester.tap(find.byTooltip('Volumen y reproducción'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Subir volumen'));
+      await tester.pump();
+      await tester.tap(find.text('Subir volumen'));
+      await tester.pump();
+      expect(controller.actions, ['volumeUp', 'volumeUp']);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('iOS controla el volumen desde los botones del mando', (
     tester,
   ) async {

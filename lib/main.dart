@@ -2,12 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout, kPrimaryButton;
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
 import 'monitor_view.dart';
-import 'navigation_shortcut.dart';
 import 'private_network_guide.dart';
+import 'remote_shortcuts.dart';
 import 'updates.dart';
 
 void main() => runApp(const PcControllerApp());
@@ -635,12 +636,7 @@ class _RemoteState extends State<Remote> {
       children: [
         Row(
           children: [
-            Expanded(
-              child: TextButton(
-                onPressed: () => c.button('left'),
-                child: const Text('Izquierdo'),
-              ),
-            ),
+            Expanded(child: _HoldLeftButton(controller: c)),
             const SizedBox(height: 24, child: VerticalDivider(width: 1)),
             Expanded(
               child: TextButton(
@@ -662,25 +658,11 @@ class _RemoteState extends State<Remote> {
         const Divider(height: 1),
         Row(
           children: [
-            _icon(
-              'Pista anterior',
-              Icons.skip_previous,
-              () => c.media('previous'),
-            ),
-            _icon(
-              'Reproducir o pausar',
-              Icons.play_circle_outline,
-              () => c.media('playPause'),
-            ),
-            _icon('Pista siguiente', Icons.skip_next, () => c.media('next')),
-            const SizedBox(height: 24, child: VerticalDivider(width: 1)),
-            _icon(
-              'Silenciar',
-              Icons.volume_off_outlined,
-              () => c.media('mute'),
-            ),
-            _icon('Bajar volumen', Icons.remove, () => c.media('volumeDown')),
-            _icon('Subir volumen', Icons.add, () => c.media('volumeUp')),
+            for (final action in MediaShortcut.values) ...[
+              if (action == MediaShortcut.mute)
+                const SizedBox(height: 24, child: VerticalDivider(width: 1)),
+              _icon(action.label, action.icon, () => c.media(action.command)),
+            ],
           ],
         ),
         const Divider(height: 1),
@@ -831,6 +813,31 @@ class _ClipboardPanel extends StatelessWidget {
             controller.receiveClipboard();
           },
         ),
+        if (controller.hasClipboardImages) ...[
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.add_photo_alternate_outlined),
+            title: const Text('Enviar imagen al PC'),
+            enabled: !controller.clipboardImageBusy,
+            onTap: () {
+              Navigator.pop(context);
+              unawaited(controller.exchangeClipboardImage(send: true));
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.image_outlined),
+            title: const Text('Copiar imagen del PC'),
+            enabled: !controller.clipboardImageBusy,
+            onTap: () {
+              Navigator.pop(context);
+              unawaited(controller.exchangeClipboardImage(send: false));
+            },
+          ),
+        ] else if (controller.supportsClipboardImages)
+          const ListTile(
+            leading: Icon(Icons.image_outlined),
+            title: Text('Actualiza Windows a 0.8.0 para compartir imágenes.'),
+          ),
       ],
     ),
   );
@@ -1061,6 +1068,81 @@ class _KeyboardState extends State<_Keyboard> {
   );
 }
 
+class _HoldLeftButton extends StatefulWidget {
+  const _HoldLeftButton({required this.controller});
+  final Controller controller;
+
+  @override
+  State<_HoldLeftButton> createState() => _HoldLeftButtonState();
+}
+
+class _HoldLeftButtonState extends State<_HoldLeftButton> {
+  int? _pointer;
+  bool _focused = false;
+
+  void _release(PointerEvent event) {
+    if (_pointer != event.pointer) return;
+    widget.controller.holdLeft(this, false);
+    setState(() => _pointer = null);
+  }
+
+  void _click() => widget.controller.button('left');
+
+  @override
+  void dispose() {
+    widget.controller.holdLeft(this, false);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return FocusableActionDetector(
+      onShowFocusHighlight: (value) => setState(() => _focused = value),
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            _click();
+            return null;
+          },
+        ),
+      },
+      child: Semantics(
+        button: true,
+        onTap: _click,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            if (_pointer != null || event.buttons & kPrimaryButton == 0) return;
+            setState(() => _pointer = event.pointer);
+            widget.controller.holdLeft(this, true);
+          },
+          onPointerUp: _release,
+          onPointerCancel: _release,
+          child: Container(
+            alignment: Alignment.center,
+            constraints: const BoxConstraints(minHeight: 48),
+            decoration: BoxDecoration(
+              color: _pointer != null || _focused
+                  ? colors.secondaryContainer
+                  : null,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Text(
+              'Izquierdo',
+              style: TextStyle(
+                color: _pointer != null || _focused
+                    ? colors.onSecondaryContainer
+                    : colors.primary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class TouchSurface extends StatefulWidget {
   const TouchSurface({super.key, required this.controller});
   final Controller controller;
@@ -1076,6 +1158,10 @@ class _TouchSurfaceState extends State<TouchSurface> {
   double travel = 0;
   bool multi = false;
   bool dragging = false;
+  bool startedWithLeftHeld = false;
+  bool canceledGesture = false;
+  Offset? lastTap;
+  Timer? tapWindow;
   Timer? flush;
   Timer? hold;
 
@@ -1101,20 +1187,44 @@ class _TouchSurfaceState extends State<TouchSurface> {
     if (pointers.length == 1) {
       travel = 0;
       multi = false;
+      canceledGesture = false;
       accumulated = Offset.zero;
       wheel = 0;
-      hold = Timer(const Duration(milliseconds: 380), () {
-        if (pointers.length == 1 && travel < 7) {
-          dragging = true;
-          widget.controller.button('left', 'down');
-        }
-      });
+      startedWithLeftHeld = widget.controller.leftHeld;
+      final previousTap = lastTap;
+      _forgetTap();
+      if (startedWithLeftHeld) return;
+      if (previousTap != null &&
+          (previousTap - event.localPosition).distance <= 32) {
+        _startDrag();
+      } else {
+        hold = Timer(const Duration(milliseconds: 380), () {
+          if (pointers.length == 1 && travel < 7 && !widget.controller.leftHeld)
+            _startDrag();
+        });
+      }
     } else {
       hold?.cancel();
+      _forgetTap();
       sendMovement();
       accumulated = Offset.zero;
+      if (dragging) {
+        widget.controller.holdLeft(this, false);
+        dragging = false;
+        canceledGesture = true;
+      }
       multi = true;
     }
+  }
+
+  void _startDrag() {
+    dragging = true;
+    widget.controller.holdLeft(this, true);
+  }
+
+  void _forgetTap() {
+    tapWindow?.cancel();
+    lastTap = null;
   }
 
   void move(PointerMoveEvent event) {
@@ -1123,22 +1233,31 @@ class _TouchSurfaceState extends State<TouchSurface> {
     if (travel >= 7) hold?.cancel();
     if (multi) {
       if (pointers.length >= 2 && !dragging) wheel += event.delta.dy / 2;
-    } else if (travel >= 7 || dragging) {
+    } else if (travel >= 7 || widget.controller.leftHeld) {
       accumulated += event.delta * 1.35;
     }
     queueMovement();
   }
 
-  void up(int pointer, {bool canceled = false}) {
-    if (!pointers.remove(pointer) || pointers.isNotEmpty) return;
+  void up(PointerEvent event, {bool canceled = false}) {
+    if (!pointers.remove(event.pointer)) return;
+    canceledGesture |= canceled;
+    if (pointers.isNotEmpty) return;
     hold?.cancel();
     flush?.cancel();
     flush = null;
-    sendMovement();
+    if (!canceled) sendMovement();
     if (dragging) {
-      widget.controller.button('left', 'up');
-    } else if (!canceled && travel < 7) {
+      widget.controller.holdLeft(this, false);
+    } else if (!canceledGesture &&
+        travel < 7 &&
+        !startedWithLeftHeld &&
+        !widget.controller.leftHeld) {
       widget.controller.button(multi ? 'right' : 'left');
+      if (!multi) {
+        lastTap = event.localPosition;
+        tapWindow = Timer(kDoubleTapTimeout, _forgetTap);
+      }
     }
     dragging = false;
   }
@@ -1147,7 +1266,8 @@ class _TouchSurfaceState extends State<TouchSurface> {
   void dispose() {
     hold?.cancel();
     flush?.cancel();
-    if (dragging) widget.controller.button('left', 'up');
+    _forgetTap();
+    widget.controller.holdLeft(this, false);
     super.dispose();
   }
 
@@ -1158,8 +1278,8 @@ class _TouchSurfaceState extends State<TouchSurface> {
       behavior: HitTestBehavior.opaque,
       onPointerDown: down,
       onPointerMove: move,
-      onPointerUp: (event) => up(event.pointer),
-      onPointerCancel: (event) => up(event.pointer, canceled: true),
+      onPointerUp: up,
+      onPointerCancel: (event) => up(event, canceled: true),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: const Color(0xFF151F2D),

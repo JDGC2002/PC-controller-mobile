@@ -120,6 +120,7 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        configureClipboardImages(messenger)
         configureDistributionUpdates(messenger)
     }
 

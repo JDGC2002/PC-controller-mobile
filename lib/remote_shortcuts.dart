@@ -24,3 +24,18 @@ enum NavigationShortcut {
     icon: Icon(icon, size: 21),
   );
 }
+
+enum MediaShortcut {
+  previous('Pista anterior', Icons.skip_previous, 'previous'),
+  playPause('Reproducir o pausar', Icons.play_circle_outline, 'playPause'),
+  next('Pista siguiente', Icons.skip_next, 'next'),
+  mute('Silenciar', Icons.volume_off_outlined, 'mute'),
+  volumeDown('Bajar volumen', Icons.remove, 'volumeDown'),
+  volumeUp('Subir volumen', Icons.add, 'volumeUp');
+
+  const MediaShortcut(this.label, this.icon, this.command);
+
+  final String label;
+  final IconData icon;
+  final String command;
+}

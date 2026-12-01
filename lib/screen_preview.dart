@@ -7,11 +7,29 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
+class PreviewDisplay {
+  const PreviewDisplay(
+    this.id,
+    this.index,
+    this.primary,
+    this.width,
+    this.height,
+  );
+  final String id;
+  final int index;
+  final bool primary;
+  final int width;
+  final int height;
+
+  String get label => 'Monitor $index${primary ? ' · Principal' : ''}';
+}
+
 class ScreenPreview extends ChangeNotifier {
   static const _maxFrameBytes = 384 * 1024;
   Uri? _uri;
   String? _pin;
   int _request = 0;
+  int get requestId => _request;
   bool _active = false;
   bool get active => _active;
   Timer? _ticketDeadline;
@@ -22,11 +40,50 @@ class ScreenPreview extends ChangeNotifier {
   String? message;
   bool get supported => _uri != null;
   bool directControl = false;
+  bool enhanced = false;
+  List<PreviewDisplay> displays = const [];
+  String? selectedDisplay;
+  bool otherDisplaysBlocked = false;
+  (int, int)? viewport;
 
-  void configure(Uri controlUri, String pin, {bool monitor = false}) {
+  void configure(
+    Uri controlUri,
+    String pin, {
+    bool monitor = false,
+    bool adaptive = false,
+  }) {
     _uri = controlUri.replace(path: '/preview');
     _pin = pin;
     directControl = monitor;
+    enhanced = monitor && adaptive;
+  }
+
+  void acceptDisplays(
+    int request,
+    Object? selected,
+    Object? items, {
+    required bool blocked,
+  }) {
+    if (request != _request || !_active || !enhanced || items is! List) return;
+    displays = [
+      for (final item in items.take(32))
+        if (item
+            case {
+              'id': final String id,
+              'index': final int index,
+              'primary': final bool primary,
+              'width': final int width,
+              'height': final int height,
+            }
+            when id.isNotEmpty && width > 0 && height > 0)
+          PreviewDisplay(id, index, primary, width, height),
+    ];
+    selectedDisplay =
+        selected is String && displays.any((item) => item.id == selected)
+        ? selected
+        : null;
+    otherDisplaysBlocked = blocked;
+    notifyListeners();
   }
 
   int begin() {
@@ -109,7 +166,11 @@ class ScreenPreview extends ChangeNotifier {
     } finally {
       client.close(force: true);
       if (request == _request) {
-        stop(reason: 'Vista pausada. Comprueba que Windows esté desbloqueado.');
+        stop(
+          reason: enhanced
+              ? 'Vista pausada. Comprueba Windows o actualiza la lista de monitores.'
+              : 'Vista pausada. Comprueba que Windows esté desbloqueado.',
+        );
       }
       unawaited(socket?.close().then<void>((_) {}, onError: (_) {}));
     }
@@ -135,7 +196,7 @@ class ScreenPreview extends ChangeNotifier {
     try {
       final descriptor = await ui.ImageDescriptor.encoded(buffer);
       try {
-        if (descriptor.width > 1280 || descriptor.height > 1280) {
+        if (descriptor.width > 1600 || descriptor.height > 1600) {
           throw const FormatException('Tamaño de pantalla no válido');
         }
         final codec = await descriptor.instantiateCodec();
@@ -156,6 +217,10 @@ class ScreenPreview extends ChangeNotifier {
     _uri = null;
     _pin = null;
     directControl = false;
+    enhanced = false;
+    displays = const [];
+    selectedDisplay = null;
+    otherDisplaysBlocked = false;
     stop();
   }
 }

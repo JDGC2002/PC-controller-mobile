@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'clipboard_images.dart';
 import 'screen_preview.dart';
 
 class WakeInfo {
@@ -197,6 +198,8 @@ class Controller extends ChangeNotifier {
   final Map<String, Pc> nearby = {};
   final List<LinkRecord> saved = [];
   final screenPreview = ScreenPreview();
+  final _leftHolders = <Object>{};
+  bool get leftHeld => _leftHolders.isNotEmpty;
   late final StreamSubscription<dynamic> _eventSubscription;
   WebSocket? _socket;
   HttpClient? _client;
@@ -227,6 +230,11 @@ class Controller extends ChangeNotifier {
   bool privateRoutes = false;
   RouteType? activeRoute;
   DateTime? _clipboardDeadline;
+  ClipboardImages? _clipboardImages;
+  bool get supportsClipboardImages =>
+      defaultTargetPlatform == TargetPlatform.android;
+  bool get hasClipboardImages => _clipboardImages != null;
+  bool get clipboardImageBusy => _clipboardImages?.busy == true;
   Pc? get target => _target;
   int get sessionGeneration => _generation;
   bool get powerPending => _pendingPowerAction != null;
@@ -663,11 +671,22 @@ class Controller extends ChangeNotifier {
         _attempts = 0;
         connecting = false;
         connected = true;
+        final clipboardKey = ready['clipboardImageKey'];
+        if (supportsClipboardImages &&
+            clipboardKey is String &&
+            RegExp(r'^[A-F0-9]{64}$').hasMatch(clipboardKey)) {
+          _clipboardImages = ClipboardImages(
+            Pc(pc.name, route.host, route.port).uri,
+            pin,
+            clipboardKey,
+          );
+        }
         if (capabilities is Map && capabilities['preview'] == true) {
           screenPreview.configure(
             Pc(pc.name, route.host, route.port).uri,
             pin,
             monitor: capabilities['monitor'] == true,
+            adaptive: capabilities['enhancedMonitor'] == true,
           );
         }
         _heartbeat = Timer.periodic(
@@ -828,6 +847,12 @@ class Controller extends ChangeNotifier {
         switch (message['type']) {
           case 'preview.ticket'
               when message['id'] is int && message['ticket'] is String:
+            screenPreview.acceptDisplays(
+              message['id'],
+              message['display'],
+              message['monitors'],
+              blocked: message['otherDisplaysBlocked'] == true,
+            );
             unawaited(screenPreview.open(message['id'], message['ticket']));
           case 'preview.denied'
               when message['id'] is int && message['message'] is String:
@@ -967,6 +992,7 @@ class Controller extends ChangeNotifier {
     _networkReconnect?.cancel();
     _powerExpiry?.cancel();
     connecting = connected = false;
+    _leftHolders.clear();
     screenPreview.reset();
     comparison = null;
     powerNonce = powerAction = _pendingPowerAction = null;
@@ -974,6 +1000,8 @@ class Controller extends ChangeNotifier {
     privateRoutes = false;
     activeRoute = null;
     _clipboardDeadline = null;
+    _clipboardImages?.close();
+    _clipboardImages = null;
     _syncVolume();
     final socket = _socket;
     _socket = null;
@@ -993,18 +1021,63 @@ class Controller extends ChangeNotifier {
       screenPreview.stop();
       _control({'type': 'preview.stop'});
     } else {
+      _startPreview(screenPreview.selectedDisplay);
+    }
+  }
+
+  void selectDisplay(String id) {
+    if (!connected ||
+        !screenPreview.enhanced ||
+        id == screenPreview.selectedDisplay ||
+        !screenPreview.displays.any((item) => item.id == id))
+      return;
+    screenPreview.stop();
+    _startPreview(id);
+  }
+
+  void refreshDisplays() {
+    if (!connected || !screenPreview.enhanced) return;
+    screenPreview.stop();
+    _startPreview(screenPreview.selectedDisplay);
+  }
+
+  void _startPreview(String? display) {
+    final viewport = screenPreview.viewport;
+    _control({
+      'type': 'preview.start',
+      'id': screenPreview.begin(),
+      if (screenPreview.directControl) 'mode': 'monitor',
+      if (screenPreview.enhanced) 'enhanced': true,
+      if (screenPreview.enhanced && display != null) 'display': display,
+      if (screenPreview.enhanced && viewport != null) ...{
+        'width': viewport.$1,
+        'height': viewport.$2,
+      },
+    });
+  }
+
+  void updatePreviewViewport(int width, int height) {
+    final viewport = (width, height);
+    if (screenPreview.viewport == viewport) return;
+    screenPreview.viewport = viewport;
+    if (screenPreview.enhanced && screenPreview.active) {
       _control({
-        'type': 'preview.start',
-        'id': screenPreview.begin(),
-        if (screenPreview.directControl) 'mode': 'monitor',
+        'type': 'preview.viewport',
+        'id': screenPreview.requestId,
+        'width': width,
+        'height': height,
       });
     }
   }
 
   void monitorPointer(String phase, int x, int y, {int? delta}) {
-    if (!screenPreview.directControl || !screenPreview.active) return;
+    if (!screenPreview.directControl ||
+        !screenPreview.active ||
+        screenPreview.enhanced && screenPreview.image == null)
+      return;
     _control({
       'type': 'monitor.pointer',
+      if (screenPreview.enhanced) 'id': screenPreview.requestId,
       'phase': phase,
       'x': x,
       'y': y,
@@ -1018,6 +1091,16 @@ class Controller extends ChangeNotifier {
       _control({'type': 'pointer.scroll', 'delta': delta});
   void button(String button, [String phase = 'click']) =>
       _control({'type': 'pointer.button', 'button': button, 'phase': phase});
+  void holdLeft(Object owner, bool held) {
+    if (!connected) return;
+    if (held) {
+      if (_leftHolders.add(owner) && _leftHolders.length == 1)
+        button('left', 'down');
+    } else if (_leftHolders.remove(owner) && _leftHolders.isEmpty) {
+      button('left', 'up');
+    }
+  }
+
   void key(String key) => _control({'type': 'key', 'key': key});
   void text(String text) => _control({'type': 'text.commit', 'text': text});
   void media(String action) => _control({'type': 'media', 'action': action});
@@ -1040,6 +1123,41 @@ class Controller extends ChangeNotifier {
       return;
     }
     _control({'type': 'clipboard.write', 'text': text});
+  }
+
+  Future<void> exchangeClipboardImage({required bool send}) async {
+    final images = _clipboardImages;
+    if (!connected || images == null || images.busy) return;
+    final transfer = images.transfer(send: send);
+    notice = send ? 'Enviando imagen al PC…' : 'Copiando imagen del PC…';
+    _changed();
+    String message;
+    try {
+      await transfer;
+      message = send
+          ? 'Imagen copiada al portapapeles del PC.'
+          : 'Imagen copiada al portapapeles del teléfono.';
+    } on Exception catch (error) {
+      final code = switch (error) {
+        ClipboardImageError() => error.code,
+        PlatformException() => error.code,
+        _ => null,
+      };
+      message = switch (code) {
+        'empty' =>
+          send
+              ? 'Copia una imagen en el teléfono e intenta de nuevo.'
+              : 'Copia una imagen en el PC e intenta de nuevo.',
+        'size' => 'La imagen supera el límite de 16 MB o 12 megapíxeles.',
+        'invalid' => 'No se pudo leer esta imagen. Prueba con otra.',
+        'locked' => 'Desbloquea Windows para copiar imágenes.',
+        'busy' => 'Hay una imagen en transferencia. Intenta de nuevo.',
+        _ => 'No se pudo copiar la imagen. Comprueba la conexión e intenta de nuevo.',
+      };
+    }
+    if (!identical(images, _clipboardImages)) return;
+    notice = message;
+    _changed();
   }
 
   void preparePower(String action) {

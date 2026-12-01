@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'controller.dart';
-import 'navigation_shortcut.dart';
+import 'remote_shortcuts.dart';
 
 class MonitorView extends StatefulWidget {
   const MonitorView({
@@ -29,6 +29,8 @@ class _MonitorViewState extends State<MonitorView> {
   static const _buttonSize = 48.0;
   late final Listenable _state;
   bool _typing = false;
+  (int, int)? _viewport;
+  Timer? _resize;
 
   @override
   void initState() {
@@ -67,12 +69,103 @@ class _MonitorViewState extends State<MonitorView> {
 
   @override
   void dispose() {
+    _resize?.cancel();
     if (widget.controller.screenPreview.active) {
       widget.controller.togglePreview();
     }
     unawaited(_setFullscreen(false));
     super.dispose();
   }
+
+  void _measureViewport(BoxConstraints space, double pixelRatio) {
+    if (space.maxWidth <= 0 ||
+        space.maxHeight <= 0 ||
+        !space.hasBoundedWidth ||
+        !space.hasBoundedHeight)
+      return;
+    int pixels(double value) =>
+        ((value * pixelRatio / 32).ceil() * 32).clamp(128, 1920);
+    final next = (pixels(space.maxWidth), pixels(space.maxHeight));
+    if (_viewport == next) return;
+    _viewport = next;
+    _resize?.cancel();
+    _resize = Timer(const Duration(milliseconds: 180), () {
+      widget.controller.updatePreviewViewport(next.$1, next.$2);
+    });
+  }
+
+  Widget _mediaMenu(Controller controller) => SizedBox.square(
+    dimension: _buttonSize,
+    child: MenuAnchor(
+      builder: (context, menu, child) => IconButton(
+        tooltip: 'Volumen y reproducción',
+        icon: const Icon(Icons.volume_up_outlined),
+        onPressed: controller.connected
+            ? () {
+                if (menu.isOpen) {
+                  menu.close();
+                } else {
+                  menu.open();
+                }
+              }
+            : null,
+      ),
+      menuChildren: [
+        for (final action in [
+          MediaShortcut.volumeDown,
+          MediaShortcut.volumeUp,
+          MediaShortcut.mute,
+          MediaShortcut.playPause,
+          MediaShortcut.previous,
+          MediaShortcut.next,
+        ])
+          MenuItemButton(
+            closeOnActivate: false,
+            onPressed: controller.connected
+                ? () => controller.media(action.command)
+                : null,
+            leadingIcon: Icon(action.icon),
+            child: Text(action.label),
+          ),
+      ],
+    ),
+  );
+
+  Widget _displayMenu(Controller controller) => SizedBox.square(
+    dimension: _buttonSize,
+    child: PopupMenuButton<String>(
+      tooltip: 'Elegir monitor',
+      icon: const Icon(Icons.desktop_windows_outlined),
+      enabled: controller.connected,
+      onSelected: (id) {
+        widget.resetKeyboard();
+        if (id.isEmpty) {
+          controller.refreshDisplays();
+        } else {
+          controller.selectDisplay(id);
+        }
+      },
+      itemBuilder: (context) {
+        final preview = controller.screenPreview;
+        return [
+          for (final display in preview.displays)
+            CheckedPopupMenuItem(
+              value: display.id,
+              checked: display.id == preview.selectedDisplay,
+              child: Text(
+                '${display.label}  ${display.width} × ${display.height}',
+              ),
+            ),
+          if (preview.otherDisplaysBlocked)
+            const PopupMenuItem<String>(
+              enabled: false,
+              child: Text('Autoriza otros monitores en Windows.'),
+            ),
+          const PopupMenuItem(value: '', child: Text('Actualizar monitores')),
+        ];
+      },
+    ),
+  );
 
   Widget _navigation({required bool landscape, required bool compact}) {
     final controller = widget.controller;
@@ -131,10 +224,8 @@ class _MonitorViewState extends State<MonitorView> {
                 NavigationShortcut.browser.length;
             final oneColumn =
                 landscape &&
-                viewport.maxHeight >= (shortcutCount + 2) * _buttonSize + 1;
-            final controls = Flex(
-              direction: oneColumn ? Axis.vertical : Axis.horizontal,
-              mainAxisSize: MainAxisSize.min,
+                viewport.maxHeight >= (shortcutCount + 4) * _buttonSize + 1;
+            final controls = Wrap(
               children: [
                 SizedBox.square(
                   dimension: _buttonSize,
@@ -143,6 +234,16 @@ class _MonitorViewState extends State<MonitorView> {
                     icon: const Icon(Icons.close),
                     onPressed: () => Navigator.pop(context),
                   ),
+                ),
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (_, _) => _mediaMenu(controller),
+                ),
+                ListenableBuilder(
+                  listenable: controller,
+                  builder: (_, _) => preview.enhanced
+                      ? _displayMenu(controller)
+                      : const SizedBox.shrink(),
                 ),
                 SizedBox.square(
                   dimension: _buttonSize,
@@ -186,6 +287,7 @@ class _MonitorViewState extends State<MonitorView> {
                     ),
                   );
                 }
+                final request = preview.requestId;
                 return LayoutBuilder(
                   builder: (context, space) {
                     final size = applyBoxFit(
@@ -200,9 +302,18 @@ class _MonitorViewState extends State<MonitorView> {
                           child: SizedBox.fromSize(
                             size: size,
                             child: MonitorSurface(
+                              key: ValueKey(request),
                               enabled: preview.directControl,
                               onTouch: widget.resetKeyboard,
-                              send: controller.monitorPointer,
+                              send: (phase, x, y, {delta}) {
+                                if (preview.requestId == request)
+                                  controller.monitorPointer(
+                                    phase,
+                                    x,
+                                    y,
+                                    delta: delta,
+                                  );
+                              },
                               child: RawImage(
                                 image: frame,
                                 fit: BoxFit.fill,
@@ -233,7 +344,17 @@ class _MonitorViewState extends State<MonitorView> {
             final monitor = LayoutBuilder(
               builder: (context, space) => Column(
                 children: [
-                  Expanded(child: display),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, area) {
+                        _measureViewport(
+                          area,
+                          MediaQuery.devicePixelRatioOf(context),
+                        );
+                        return display;
+                      },
+                    ),
+                  ),
                   if (_typing)
                     ConstrainedBox(
                       constraints: BoxConstraints(
