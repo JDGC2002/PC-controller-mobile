@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 class AndroidUpdate {
   const AndroidUpdate(
@@ -47,36 +46,15 @@ class AndroidUpdate {
 class AndroidUpdates {
   static const _host = 'pc-controller.jhondgomez.com';
   static const _platform = MethodChannel('pc_controller/updates');
-  static const _storage = FlutterSecureStorage();
-  static const _cacheKey = 'android_update_check';
   static const _idleTimeout = Duration(seconds: 12);
 
-  Future<AndroidUpdate?> check({bool manual = false}) async {
+  Future<AndroidUpdate?> check() async {
     final localCode = await _platform.invokeMethod<int>('versionCode');
     if (localCode == null) throw StateError('Versión instalada desconocida');
-    final now = DateTime.now().toUtc();
-    if (!manual) {
-      try {
-        final cached = await _storage.read(key: _cacheKey);
-        if (cached != null) {
-          final data = jsonDecode(cached) as Map<String, dynamic>;
-          final checked = DateTime.parse(data['checked'] as String);
-          if (!now.isBefore(checked) &&
-              now.difference(checked) < const Duration(days: 1)) {
-            final release = AndroidUpdate.parse(data['release']);
-            return release.versionCode > localCode ? release : null;
-          }
-        }
-      } on Exception {
-        // An unreadable cache can be rebuilt from the next successful check.
-      } on TypeError {
-        // The saved entry may be from a different schema.
-      }
-    }
 
     final client = HttpClient()..connectionTimeout = _idleTimeout;
     try {
-      final response = await _get(client, '/updates.json');
+      final response = await _get(client, '/updates.json', refresh: true);
       final bytes = <int>[];
       await for (final chunk in response.timeout(_idleTimeout)) {
         if (bytes.length + chunk.length > 16384)
@@ -88,17 +66,6 @@ class AndroidUpdates {
         throw const FormatException('Catálogo inválido');
       }
       final release = AndroidUpdate.parse(catalog['android']);
-      try {
-        await _storage.write(
-          key: _cacheKey,
-          value: jsonEncode({
-            'checked': now.toIso8601String(),
-            'release': catalog['android'],
-          }),
-        );
-      } on Exception {
-        // The check also works when the cache is temporarily unavailable.
-      }
       return release.versionCode > localCode ? release : null;
     } finally {
       client.close(force: true);
@@ -149,11 +116,17 @@ class AndroidUpdates {
     }
   }
 
-  Future<HttpClientResponse> _get(HttpClient client, String path) async {
+  Future<HttpClientResponse> _get(
+    HttpClient client,
+    String path, {
+    bool refresh = false,
+  }) async {
     final request = await client
         .getUrl(Uri.https(_host, path))
         .timeout(_idleTimeout);
     request.followRedirects = false;
+    if (refresh)
+      request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
     final response = await request.close().timeout(_idleTimeout);
     if (response.statusCode != HttpStatus.ok)
       throw HttpException('HTTP ${response.statusCode}');
