@@ -107,9 +107,15 @@ void main() {
     expect(parts.every((part) => part.length <= 512), isTrue);
     expect(parts.join(), pasted);
 
-    await tester.tap(find.text('Cerrar'));
+    expect(find.byType(TouchSurface).hitTestable(), findsOneWidget);
+    await tester.tap(find.byType(TouchSurface));
+    await tester.enterText(find.byType(TextField), 'otro');
+    expect(controller.actions.last, 'text:otro');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    expect(controller.actions.last, 'key:enter');
+    await tester.tap(find.byTooltip('Cerrar teclado'));
     await tester.pumpAndSettle();
-    expect(controller.actions, hasLength(start + 2));
+    expect(controller.actions, hasLength(start + 4));
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -137,7 +143,8 @@ void main() {
       await tester.tap(find.byTooltip('Atrás'));
       await tester.tap(find.byTooltip('Reproducir o pausar'));
       expect(controller.actions, ['browserBack', 'playPause']);
-      await tester.tap(find.text('Más'));
+      expect(find.text('Teclado').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('Más'));
       await tester.pumpAndSettle();
       expect(find.text('Energía'), findsOneWidget);
       expect(tester.takeException(), isNull);

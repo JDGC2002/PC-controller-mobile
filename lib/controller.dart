@@ -40,6 +40,20 @@ class Pc {
   final String? identity;
   String get endpoint => '$host:$port';
   Uri get uri => Uri(scheme: 'wss', host: host, port: port, path: '/control');
+
+  static Pc? parseAddress(String value) {
+    final uri = Uri.tryParse('wss://${value.trim()}');
+    if (uri == null ||
+        uri.host.isEmpty ||
+        uri.path.isNotEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.hasPort && (uri.port < 1 || uri.port > 65535))) {
+      return null;
+    }
+    return Pc(uri.host, uri.host, uri.hasPort ? uri.port : 45873);
+  }
 }
 
 enum RouteType { lan, vpn }
@@ -320,6 +334,10 @@ class Controller extends ChangeNotifier {
   }
 
   bool isSaved(Pc pc) => _link(pc) != null;
+  PcRoute? privateRoute(Pc pc) =>
+      _link(pc)?.routes
+          .where((route) => route.type == RouteType.vpn)
+          .firstOrNull;
   bool canWake(Pc pc) => _link(pc)?.wake != null;
   bool hasSavedEndpoint(Pc pc) => saved.any(
     (link) => link.routes.any((route) => route.endpoint == pc.endpoint),

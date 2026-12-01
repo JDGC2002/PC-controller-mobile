@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'controller.dart';
+import 'private_network_guide.dart';
 import 'updates.dart';
 
 void main() => runApp(const PcControllerApp());
@@ -93,7 +94,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (_checkingUpdate) return;
     _checkingUpdate = true;
     try {
-      final update = await _updates.check(manual: manual);
+      final update = await _updates.check();
       if (!mounted) return;
       setState(() {
         _availableUpdate = update;
@@ -127,13 +128,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _privateAddress(Pc pc) async {
-    final result = await showDialog<Pc>(
+  Future<void> _privateGuide([Pc? pc]) async {
+    final result = await showModalBottomSheet<(Pc, Pc)>(
       context: context,
-      builder: (_) => const _Manual(privateAddress: true),
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 520),
+      builder: (_) => PrivateNetworkGuide(controller: controller, pc: pc),
     );
     if (mounted && result != null) {
-      unawaited(controller.addPrivateAddress(pc, result));
+      unawaited(controller.addPrivateAddress(result.$1, result.$2));
     }
   }
 
@@ -166,6 +170,23 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ],
         ),
         actions: [
+          if (_availableUpdate case final AndroidUpdate update
+              when controller.connected &&
+                  update.versionCode != _dismissedUpdate)
+            IconButton(
+              tooltip: 'Actualizar a ${update.version}',
+              onPressed: _downloadingUpdate
+                  ? null
+                  : () => _installUpdate(update),
+              color: Theme.of(context).colorScheme.primary,
+              icon: const Icon(Icons.system_update_alt),
+            ),
+          if (controller.connected)
+            IconButton(
+              tooltip: 'Guía de red privada',
+              onPressed: () => _privateGuide(controller.target),
+              icon: const Icon(Icons.vpn_lock_outlined),
+            ),
           if (controller.connected || controller.connecting)
             IconButton(
               tooltip: 'Desconectar',
@@ -206,10 +227,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         Text('Equipos', style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 8),
         Text(
-          'Vincula el equipo en casa. Después puedes conectarte por LAN o agregar su dirección privada.',
+          'Vincula tu PC en la red de casa.',
           style: TextStyle(color: colors.onSurfaceVariant),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: controller.connecting ? null : _privateGuide,
+            icon: const Icon(Icons.vpn_lock_outlined),
+            label: const Text('Configurar red privada'),
+          ),
+        ),
+        const SizedBox(height: 12),
         if (!controller.connecting &&
             update != null &&
             update.versionCode != _dismissedUpdate) ...[
@@ -267,7 +297,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 title: Text(pc.name),
                 subtitle: Text(
                   controller.isSaved(pc)
-                      ? 'Vinculado  ·  ${pc.endpoint}'
+                      ? controller.privateRoute(pc) != null
+                            ? 'Vinculado · Red privada guardada'
+                            : 'Vinculado · ${pc.endpoint}'
                       : pc.host,
                 ),
                 onTap: controller.connecting
@@ -281,7 +313,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           if (value == 'wake') {
                             unawaited(controller.wake(pc));
                           } else if (value == 'private') {
-                            unawaited(_privateAddress(pc));
+                            unawaited(_privateGuide(pc));
                           } else {
                             unawaited(controller.forget(pc));
                           }
@@ -289,7 +321,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         itemBuilder: (context) => [
                           const PopupMenuItem(
                             value: 'private',
-                            child: Text('Agregar dirección privada'),
+                            child: Text('Configurar red privada'),
                           ),
                           if (controller.canWake(pc))
                             const PopupMenuItem(
@@ -331,8 +363,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 }
 
 class _Manual extends StatefulWidget {
-  const _Manual({this.privateAddress = false});
-  final bool privateAddress;
+  const _Manual();
   @override
   State<_Manual> createState() => _ManualState();
 }
@@ -342,28 +373,12 @@ class _ManualState extends State<_Manual> {
   String? error;
 
   void submit() {
-    final value = field.text.trim();
-    final uri = Uri.tryParse('wss://$value');
-    if (uri == null ||
-        uri.host.isEmpty ||
-        uri.path.isNotEmpty ||
-        uri.userInfo.isNotEmpty ||
-        uri.hasQuery ||
-        uri.hasFragment ||
-        (uri.hasPort && (uri.port < 1 || uri.port > 65535))) {
+    final pc = Pc.parseAddress(field.text);
+    if (pc == null) {
       setState(() => error = 'Introduce una IP válida con puerto opcional.');
       return;
     }
-    if (widget.privateAddress && !PcRoute.isTailscale(uri.host)) {
-      setState(
-        () => error = 'Introduce la IPv4 de Tailscale del PC (100.64.0.0/10).',
-      );
-      return;
-    }
-    Navigator.pop(
-      context,
-      Pc(uri.host, uri.host, uri.hasPort ? uri.port : 45873),
-    );
+    Navigator.pop(context, pc);
   }
 
   @override
@@ -374,16 +389,14 @@ class _ManualState extends State<_Manual> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      widget.privateAddress ? 'Agregar dirección privada' : 'Conectar por IP',
-    ),
+    title: const Text('Conectar por IP'),
     content: TextField(
       controller: field,
       autofocus: true,
       autocorrect: false,
       decoration: InputDecoration(
         labelText: 'Dirección del PC',
-        hintText: widget.privateAddress ? '100.64.1.20:45873' : '192.168.1.20',
+        hintText: '192.168.1.20',
         errorText: error,
       ),
       onSubmitted: (_) => submit(),
@@ -393,10 +406,7 @@ class _ManualState extends State<_Manual> {
         onPressed: () => Navigator.pop(context),
         child: const Text('Cancelar'),
       ),
-      FilledButton(
-        onPressed: submit,
-        child: Text(widget.privateAddress ? 'Verificar y guardar' : 'Conectar'),
-      ),
+      FilledButton(onPressed: submit, child: const Text('Conectar')),
     ],
   );
 }
@@ -412,15 +422,8 @@ class Remote extends StatefulWidget {
 class _RemoteState extends State<Remote> {
   Controller get controller => widget.controller;
   bool expandedPreview = false;
-
-  void _keyboard(BuildContext context) {
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (_) => _Keyboard(controller: controller),
-      ),
-    );
-  }
+  bool typing = false;
+  final keyboard = GlobalKey<_KeyboardState>();
 
   void _sheet(BuildContext context, WidgetBuilder builder) {
     unawaited(
@@ -442,28 +445,39 @@ class _RemoteState extends State<Remote> {
     ),
   );
 
-  Widget _tool(String label, IconData icon, VoidCallback onPressed) => Expanded(
-    child: InkWell(
-      onTap: onPressed,
-      borderRadius: BorderRadius.circular(4),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 21),
-            const SizedBox(height: 3),
-            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-          ],
-        ),
-      ),
-    ),
-  );
-
   @override
   Widget build(BuildContext context) {
     final c = controller;
     final colors = Theme.of(context).colorScheme;
+    final quickActions = Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              onPressed: () => setState(() => typing = true),
+              icon: const Icon(Icons.keyboard_outlined),
+              label: const Text('Teclado', overflow: TextOverflow.ellipsis),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Portapapeles',
+            onPressed: () =>
+                _sheet(context, (_) => _ClipboardPanel(controller: c)),
+            icon: const Icon(Icons.content_paste),
+          ),
+          IconButton(
+            tooltip: 'Más',
+            onPressed: () => _sheet(context, (_) => _MorePanel(controller: c)),
+            icon: const Icon(Icons.more_horiz),
+          ),
+        ],
+      ),
+    );
     final grille = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -527,21 +541,6 @@ class _RemoteState extends State<Remote> {
           ],
         ),
         const Divider(height: 1),
-        Row(
-          children: [
-            _tool('Teclado', Icons.keyboard_outlined, () => _keyboard(context)),
-            _tool(
-              'Portapapeles',
-              Icons.content_paste,
-              () => _sheet(context, (_) => _ClipboardPanel(controller: c)),
-            ),
-            _tool(
-              'Más',
-              Icons.grid_view_outlined,
-              () => _sheet(context, (_) => _MorePanel(controller: c)),
-            ),
-          ],
-        ),
         if (c.notice != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -563,7 +562,8 @@ class _RemoteState extends State<Remote> {
         builder: (context, viewport) {
           final pad = Column(
             children: [
-              if (c.screenPreview.supported)
+              if (c.screenPreview.supported &&
+                  (!typing || viewport.maxHeight >= 330))
                 ListenableBuilder(
                   listenable: c.screenPreview,
                   builder: (context, _) {
@@ -616,7 +616,9 @@ class _RemoteState extends State<Remote> {
                           SizedBox(
                             height:
                                 (viewport.maxHeight *
-                                        (expandedPreview ? 0.42 : 0.24))
+                                        (expandedPreview && !typing
+                                            ? 0.42
+                                            : 0.24))
                                     .clamp(
                                       38.0,
                                       expandedPreview ? 360.0 : 176.0,
@@ -644,9 +646,32 @@ class _RemoteState extends State<Remote> {
                     );
                   },
                 ),
-              Expanded(child: TouchSurface(controller: c)),
+              Expanded(
+                child: Listener(
+                  onPointerDown: (_) => keyboard.currentState?.resetInput(),
+                  child: TouchSurface(controller: c),
+                ),
+              ),
             ],
           );
+          if (typing) {
+            return Column(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                if (viewport.maxHeight >= 176) Expanded(child: pad),
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: viewport.maxHeight),
+                  child: SingleChildScrollView(
+                    child: _Keyboard(
+                      key: keyboard,
+                      controller: c,
+                      onClose: () => setState(() => typing = false),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          }
           if (viewport.maxWidth >= 500 &&
               viewport.maxWidth > viewport.maxHeight * 1.4) {
             return Row(
@@ -655,31 +680,43 @@ class _RemoteState extends State<Remote> {
                 const SizedBox(width: 20),
                 SizedBox(
                   width: 280,
-                  child: SingleChildScrollView(child: grille),
+                  child: Column(
+                    children: [
+                      Expanded(child: SingleChildScrollView(child: grille)),
+                      quickActions,
+                    ],
+                  ),
                 ),
               ],
             );
           }
           if (viewport.maxHeight < (c.screenPreview.supported ? 535 : 415) ||
               MediaQuery.textScalerOf(context).scale(16) > 22) {
-            return SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    height: c.screenPreview.supported ? 324 : 180,
-                    width: double.infinity,
-                    child: pad,
+            return Column(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          height: c.screenPreview.supported ? 324 : 180,
+                          width: double.infinity,
+                          child: pad,
+                        ),
+                        grille,
+                      ],
+                    ),
                   ),
-                  grille,
-                ],
-              ),
+                ),
+                quickActions,
+              ],
             );
           }
           return Column(
             children: [
               Expanded(child: pad),
               grille,
+              quickActions,
             ],
           );
         },
@@ -821,8 +858,9 @@ class _MorePanel extends StatelessWidget {
 }
 
 class _Keyboard extends StatefulWidget {
-  const _Keyboard({required this.controller});
+  const _Keyboard({super.key, required this.controller, required this.onClose});
   final Controller controller;
+  final VoidCallback onClose;
   @override
   State<_Keyboard> createState() => _KeyboardState();
 }
@@ -844,15 +882,14 @@ class _KeyboardState extends State<_Keyboard> {
     final connected = widget.controller.connected;
     if (_connected == connected) return;
     setState(() => _connected = connected);
-    _previousText = '';
-    field.clear();
+    resetInput();
   }
 
   void _sendChanges() {
     final text = field.text;
     if (!_connected || text == _previousText) return;
 
-    // The remote caret stays at the end of the text sent by this dialog.
+    // Navigation and touchpad input reset the span tracked at the PC caret.
     final old = _previousText.characters.toList(growable: false);
     final updated = text.characters.toList(growable: false);
     var shared = 0;
@@ -883,9 +920,13 @@ class _KeyboardState extends State<_Keyboard> {
 
   void _sendKey(String key) {
     // Navigation and editing keys can move the caret outside the tracked text.
+    resetInput();
+    if (_connected) widget.controller.key(key);
+  }
+
+  void resetInput() {
     _previousText = '';
     field.clear();
-    widget.controller.key(key);
   }
 
   @override
@@ -896,47 +937,54 @@ class _KeyboardState extends State<_Keyboard> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Teclado en vivo'),
-    scrollable: true,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        TextField(
-          controller: field,
-          autofocus: true,
-          enabled: _connected,
-          decoration: InputDecoration(
-            hintText: _connected ? 'Escribe aquí' : 'PC desconectado',
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const Divider(),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: field,
+              autofocus: true,
+              enabled: _connected,
+              textInputAction: TextInputAction.done,
+              onEditingComplete: () => _sendKey('enter'),
+              decoration: InputDecoration(
+                isDense: true,
+                border: const OutlineInputBorder(),
+                hintText: _connected ? 'Escribe en el PC…' : 'PC desconectado',
+              ),
+            ),
           ),
-          minLines: 1,
-          maxLines: 3,
-        ),
-        Wrap(
-          spacing: 4,
+          IconButton(
+            onPressed: widget.onClose,
+            tooltip: 'Cerrar teclado',
+            icon: const Icon(Icons.keyboard_hide_outlined),
+          ),
+        ],
+      ),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
           children: [
             for (final (label, key) in [
               ('Enter', 'enter'),
+              ('Borrar', 'backspace'),
               ('Tab', 'tab'),
               ('Esc', 'escape'),
-              ('Borrar', 'backspace'),
               ('←', 'left'),
               ('↑', 'up'),
               ('↓', 'down'),
               ('→', 'right'),
             ])
               TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: _connected ? () => _sendKey(key) : null,
                 child: Text(label),
               ),
           ],
         ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cerrar'),
       ),
     ],
   );
