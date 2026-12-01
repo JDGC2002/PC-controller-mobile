@@ -1,8 +1,10 @@
 # PC Controller para Android y iOS
 
-**Modo monitor.** Autoriza el celular en Windows y pulsa **Ver pantalla**. La app abre una vista horizontal a pantalla completa donde puedes tocar para hacer clic, arrastrar con un dedo, mantener pulsado para hacer clic derecho y deslizar con dos dedos para desplazarte. La barra lateral reúne el teclado, los atajos de navegador, pestañas y ventanas, y el botón para volver al mando. Si el sistema deja la orientación a cargo del dispositivo, gíralo para aprovechar el ancho.
+**Modo monitor.** Autoriza el celular en Windows y pulsa **Ver pantalla**. La app ajusta la resolución de la imagen al espacio disponible y a la velocidad de la conexión. Puedes tocar para hacer clic, arrastrar con un dedo, mantener pulsado para hacer clic derecho y deslizar con dos dedos para desplazarte. La barra lateral reúne el teclado, los atajos y **Volumen y reproducción**. Si el sistema deja la orientación a cargo del dispositivo, gíralo para aprovechar el ancho.
 
-Instala la versión 0.5.0 en ambas apps para tener control táctil directo y mayor fluidez. Al salir o enviar la app al segundo plano se descarta la última imagen y se detiene la captura.
+Para cambiar de pantalla, marca **Permitir también otros monitores** para ese celular en Windows. En la vista de pantalla del celular, toca **Elegir monitor**. Si acabas de conectar una pantalla o de conceder el permiso, toca **Actualizar monitores** en ese menú.
+
+Al salir del monitor o enviar la app al segundo plano se descarta la última imagen y se detiene la captura.
 
 Desde la v0.6.0 Android conserva un identificador aleatorio de la instalación. Conecta una vez a tu agente actualizado de Windows para asociarlo con el vínculo actual. Windows puede reconocer la misma instalación al volver a vincular y mantener el alias que le hayas puesto.
 
@@ -15,8 +17,15 @@ Android y iOS comparten la interfaz, los gestos, la vinculación y la conexión 
 3. Comprueba que los códigos coincidan y pulsa **Aceptar** en Windows. Las siguientes conexiones usan el vínculo guardado.
 4. En el borde superior del touchpad están **Nueva pestaña**, **Cerrar pestaña**, **Siguiente pestaña** (`Ctrl+Tab`), **Ventanas abiertas** y **Ver pantalla**. **Ventanas abiertas** deja abierto el selector de Windows. Usa el touchpad para elegir una ventana.
 5. Debajo del touchpad están los clics, los atajos del navegador y los controles multimedia. **Teclado** envía el texto y las correcciones al PC mientras escribes. En Android, el icono del altavoz junto a **Teclado** activa los botones físicos de volumen del celular para controlar el PC.
+6. Para seleccionar texto o arrastrar, toca dos veces el touchpad y desliza sin levantar el dedo en el segundo toque. También puedes mantener **Izquierdo** con un dedo y mover el touchpad con otro.
 
 Activa **Permitir controles de energía** en Windows. En el mando, pulsa el icono de rayo **Energía**, elige reiniciar, suspender o apagar y confirma la orden. En Android, el encendido por Wake-on-LAN aparece en las opciones del equipo recordado tras una conexión al PC por su dirección Ethernet IPv4. Depende de la tarjeta de red, del firmware y del estado de energía.
+
+## Copiar imágenes entre Android y Windows
+
+1. Actualiza ambos dispositivos a la v0.8.0 y conecta el mando con Windows desbloqueado.
+2. Copia una imagen desde una app que permita copiarla. En el mando, abre **Portapapeles** y toca **Enviar imagen al PC** o **Copiar imagen del PC**.
+3. En el dispositivo de destino, pega la imagen en una app compatible. El tamaño máximo de transferencia es 16 MB y 12 megapíxeles.
 
 ## Compartir datos con el PC
 
