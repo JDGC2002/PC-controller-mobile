@@ -229,6 +229,7 @@ class Controller extends ChangeNotifier {
   DateTime? _clipboardDeadline;
   Pc? get target => _target;
   int get sessionGeneration => _generation;
+  bool get powerPending => _pendingPowerAction != null;
 
   Controller() {
     _eventSubscription = _events.receiveBroadcastStream().listen(
@@ -1041,11 +1042,13 @@ class Controller extends ChangeNotifier {
 
   void finishPower({required bool confirmed}) {
     final nonce = powerNonce;
+    final wasPending = _pendingPowerAction != null;
+    if (nonce == null && !wasPending) return;
     _powerExpiry?.cancel();
-    powerNonce = powerAction = null;
+    powerNonce = powerAction = _pendingPowerAction = null;
     if (confirmed && nonce != null) {
       _control({'type': 'power.confirm', 'nonce': nonce});
-    } else if (nonce != null && powerEnabled != null) {
+    } else if (powerEnabled != null) {
       _control({'type': 'power.cancel'});
     }
     _changed();

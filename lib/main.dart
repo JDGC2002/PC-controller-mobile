@@ -457,6 +457,22 @@ class _RemoteState extends State<Remote> {
     );
   }
 
+  Future<void> _showPower() async {
+    final target = controller;
+    final generation = target.sessionGeneration;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: false,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 320),
+      builder: (_) => _PowerPanel(controller: target, generation: generation),
+    );
+    if (target.sessionGeneration == generation) {
+      target.finishPower(confirmed: false);
+    }
+  }
+
   Widget _icon(String label, IconData icon, VoidCallback onPressed) => Expanded(
     child: IconButton(
       tooltip: label,
@@ -491,9 +507,23 @@ class _RemoteState extends State<Remote> {
             icon: const Icon(Icons.content_paste),
           ),
           IconButton(
-            tooltip: 'Más',
-            onPressed: () => _sheet(context, (_) => _MorePanel(controller: c)),
-            icon: const Icon(Icons.more_horiz),
+            tooltip: c.volumeButtons
+                ? 'Desactivar botones físicos de volumen'
+                : 'Activar botones físicos de volumen',
+            isSelected: c.volumeButtons,
+            onPressed: () => c.setVolumeButtons(!c.volumeButtons),
+            icon: const Icon(Icons.speaker_phone_outlined),
+            selectedIcon: const Icon(Icons.speaker_phone),
+          ),
+          Flexible(
+            child: TextButton(
+              onPressed: _showPower,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 48),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+              ),
+              child: const Text('Energía', overflow: TextOverflow.ellipsis),
+            ),
           ),
         ],
       ),
@@ -528,12 +558,6 @@ class _RemoteState extends State<Remote> {
               () => c.shortcut('browserForward'),
             ),
             _icon('Recargar', Icons.refresh, () => c.shortcut('browserReload')),
-            _icon('Siguiente pestaña', Icons.tab, () => c.shortcut('nextTab')),
-            _icon(
-              'Cambiar de app',
-              Icons.layers_outlined,
-              () => c.shortcut('switchApp'),
-            ),
           ],
         ),
         const Divider(height: 1),
@@ -580,23 +604,49 @@ class _RemoteState extends State<Remote> {
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: LayoutBuilder(
         builder: (context, viewport) {
-          final pad = Column(
+          final pad = Stack(
+            fit: StackFit.expand,
             children: [
-              if (c.screenPreview.supported && !typing)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: _openMonitor,
-                    icon: const Icon(Icons.monitor_outlined),
-                    label: const Text('Ver pantalla'),
+              Listener(
+                onPointerDown: (_) => keyboard.currentState?.resetInput(),
+                child: TouchSurface(controller: c),
+              ),
+              if (!typing)
+                Positioned(
+                  top: 0,
+                  left: 4,
+                  right: 4,
+                  child: Row(
+                    children: [
+                      _icon(
+                        'Nueva pestaña',
+                        Icons.add,
+                        () => c.shortcut('newTab'),
+                      ),
+                      _icon(
+                        'Cerrar pestaña',
+                        Icons.close,
+                        () => c.shortcut('closeTab'),
+                      ),
+                      _icon(
+                        'Siguiente pestaña',
+                        Icons.tab,
+                        () => c.shortcut('nextTab'),
+                      ),
+                      _icon(
+                        'Ventanas abiertas',
+                        Icons.layers_outlined,
+                        () => c.shortcut('switchApp'),
+                      ),
+                      if (c.screenPreview.supported)
+                        _icon(
+                          'Ver pantalla',
+                          Icons.monitor_outlined,
+                          _openMonitor,
+                        ),
+                    ],
                   ),
                 ),
-              Expanded(
-                child: Listener(
-                  onPointerDown: (_) => keyboard.currentState?.resetInput(),
-                  child: TouchSurface(controller: c),
-                ),
-              ),
             ],
           );
           if (typing) {
@@ -635,7 +685,7 @@ class _RemoteState extends State<Remote> {
               ],
             );
           }
-          if (viewport.maxHeight < (c.screenPreview.supported ? 465 : 415) ||
+          if (viewport.maxHeight < 415 ||
               MediaQuery.textScalerOf(context).scale(16) > 22) {
             return Column(
               children: [
@@ -644,7 +694,7 @@ class _RemoteState extends State<Remote> {
                     child: Column(
                       children: [
                         SizedBox(
-                          height: c.screenPreview.supported ? 228 : 180,
+                          height: 180,
                           width: double.infinity,
                           child: pad,
                         ),
@@ -701,9 +751,10 @@ class _ClipboardPanel extends StatelessWidget {
   );
 }
 
-class _MorePanel extends StatelessWidget {
-  const _MorePanel({required this.controller});
+class _PowerPanel extends StatelessWidget {
+  const _PowerPanel({required this.controller, required this.generation});
   final Controller controller;
+  final int generation;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -712,92 +763,82 @@ class _MorePanel extends StatelessWidget {
   );
 
   Widget _content(BuildContext context) {
+    final connected =
+        controller.connected && controller.sessionGeneration == generation;
     final actionLabel = switch (controller.powerAction) {
       'shutdown' => 'Apagar',
       'restart' => 'Reiniciar',
       'sleep' => 'Suspender',
       _ => null,
     };
-    return ListView(
-      shrinkWrap: true,
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
-        20,
-        0,
-        20,
-        16 + MediaQuery.paddingOf(context).bottom,
+        16,
+        12,
+        16,
+        12 + MediaQuery.paddingOf(context).bottom,
       ),
-      children: [
-        Text(
-          'Navegación y atajos',
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final (label, value) in [
-              ('Nueva pestaña', 'newTab'),
-              ('Cerrar pestaña', 'closeTab'),
-              ('Diapositiva anterior', 'previousSlide'),
-              ('Diapositiva siguiente', 'nextSlide'),
-            ])
-              OutlinedButton(
-                onPressed: () => controller.shortcut(value),
-                child: Text(label),
-              ),
-          ],
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Usar botones de volumen del teléfono'),
-          value: controller.volumeButtons,
-          onChanged: controller.setVolumeButtons,
-        ),
-        const Divider(height: 26),
-        Text('Energía', style: Theme.of(context).textTheme.titleMedium),
-        if (controller.notice != null)
-          Text(
-            controller.notice!,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        if (actionLabel != null) ...[
-          Text(
-            '¿$actionLabel ${controller.target!.name}? Guarda primero el trabajo abierto.',
-          ),
-          Wrap(
-            spacing: 8,
-            children: [
-              FilledButton(
-                onPressed: () => controller.finishPower(confirmed: true),
-                child: Text(actionLabel),
-              ),
-              TextButton(
-                onPressed: () => controller.finishPower(confirmed: false),
-                child: const Text('Cancelar'),
-              ),
-            ],
-          ),
-        ] else if (controller.powerEnabled == false)
-          const Text(
-            'Activa los controles de energía en PC Controller para Windows.',
-          )
-        else
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final (label, value) in [
-                ('Suspender', 'sleep'),
-                ('Reiniciar', 'restart'),
-                ('Apagar', 'shutdown'),
-              ])
-                OutlinedButton(
-                  onPressed: controller.connected
-                      ? () => controller.preparePower(value)
-                      : null,
-                  child: Text(label),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Energía', style: Theme.of(context).textTheme.titleMedium),
+          if (connected && actionLabel != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              '¿$actionLabel ${controller.target?.name ?? 'el PC'}? Guarda primero el trabajo abierto.',
+            ),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              children: [
+                TextButton(
+                  onPressed: () => controller.finishPower(confirmed: false),
+                  child: const Text('Cancelar'),
                 ),
-            ],
-          ),
-      ],
+                FilledButton(
+                  onPressed: () {
+                    controller.finishPower(confirmed: true);
+                    Navigator.pop(context);
+                  },
+                  child: const Text('Confirmar'),
+                ),
+              ],
+            ),
+          ] else ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                for (final (label, value, icon) in [
+                  ('Reiniciar', 'restart', Icons.restart_alt),
+                  ('Suspender', 'sleep', Icons.dark_mode_outlined),
+                  ('Apagar', 'shutdown', Icons.power_settings_new),
+                ])
+                  IconButton(
+                    tooltip: label,
+                    onPressed:
+                        connected &&
+                            controller.powerEnabled != false &&
+                            !controller.powerPending
+                        ? () => controller.preparePower(value)
+                        : null,
+                    icon: Icon(icon),
+                  ),
+              ],
+            ),
+            if (!connected)
+              const Text('Se cerró la conexión con el PC.')
+            else if (controller.powerEnabled == false)
+              const Text(
+                'Activa los controles de energía en PC Controller para Windows.',
+              )
+            else if (controller.powerPending)
+              const LinearProgressIndicator(semanticsLabel: 'Esperando al PC')
+            else if (controller.notice != null)
+              Text(controller.notice!),
+          ],
+        ],
+      ),
     );
   }
 }
@@ -1040,35 +1081,19 @@ class _TouchSurfaceState extends State<TouchSurface> {
           border: Border.all(color: color.outlineVariant),
           borderRadius: BorderRadius.circular(6),
         ),
-        child: Stack(
-          children: [
-            Positioned(
-              top: 12,
-              left: 12,
-              child: Text(
-                'TOUCHPAD',
-                style: TextStyle(
-                  letterSpacing: 2,
-                  fontFamily: 'monospace',
-                  fontSize: 11,
-                  color: color.onSurfaceVariant,
-                ),
-              ),
-            ),
-            const Center(
-              child: Icon(Icons.add, size: 23, color: Color(0xFF9EBBE3)),
-            ),
-            Positioned(
-              bottom: 10,
-              left: 12,
-              right: 12,
+        child: Semantics(
+          label: 'Touchpad',
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: Padding(
+              padding: const EdgeInsets.all(10),
               child: Text(
                 'Dos dedos para desplazar',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: color.onSurfaceVariant, fontSize: 12),
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

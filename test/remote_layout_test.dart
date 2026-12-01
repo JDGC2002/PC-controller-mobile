@@ -15,6 +15,22 @@ class _RemoteController extends Controller {
   void media(String action) => actions.add(action);
 
   @override
+  void preparePower(String action) {
+    actions.add('prepare:$action');
+    powerAction = action;
+    powerNonce = 'test-nonce';
+    notifyListeners();
+  }
+
+  @override
+  void finishPower({required bool confirmed}) {
+    if (powerNonce == null) return;
+    actions.add(confirmed ? 'confirm:$powerAction' : 'cancel:$powerAction');
+    powerAction = powerNonce = null;
+    notifyListeners();
+  }
+
+  @override
   void text(String value) => actions.add('text:$value');
 
   @override
@@ -41,7 +57,7 @@ void main() {
         home: Scaffold(body: Remote(controller: controller)),
       ),
     );
-    expect(find.text('Ver pantalla'), findsNothing);
+    expect(find.byTooltip('Ver pantalla'), findsNothing);
 
     controller.screenPreview.configure(
       Uri.parse('wss://10.0.2.2:45873/control'),
@@ -52,7 +68,7 @@ void main() {
         home: Scaffold(body: Remote(controller: controller)),
       ),
     );
-    await tester.tap(find.text('Ver pantalla'));
+    await tester.tap(find.byTooltip('Ver pantalla'));
     await tester.pumpAndSettle();
     expect(find.text('Conectando con el monitor…'), findsOneWidget);
     expect(find.byType(MonitorView), findsOneWidget);
@@ -106,7 +122,7 @@ void main() {
         home: Scaffold(body: Remote(controller: controller)),
       ),
     );
-    await tester.tap(find.text('Ver pantalla'));
+    await tester.tap(find.byTooltip('Ver pantalla'));
     await tester.pumpAndSettle();
     expect(orientations.first, [
       'DeviceOrientation.landscapeLeft',
@@ -228,11 +244,16 @@ void main() {
       tester.view.physicalSize = size;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final controller = _RemoteController();
+      final controller = _RemoteController()..connected = true;
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: Remote(controller: controller)),
+          home: Scaffold(
+            body: ListenableBuilder(
+              listenable: controller,
+              builder: (_, _) => Remote(controller: controller),
+            ),
+          ),
         ),
       );
       await tester.pump();
@@ -245,11 +266,58 @@ void main() {
       );
       await tester.tap(find.byTooltip('Atrás'));
       await tester.tap(find.byTooltip('Reproducir o pausar'));
-      expect(controller.actions, ['browserBack', 'playPause']);
+      for (final label in [
+        'Nueva pestaña',
+        'Cerrar pestaña',
+        'Siguiente pestaña',
+        'Ventanas abiertas',
+      ]) {
+        final button = find.byTooltip(label);
+        expect(button.hitTestable(), findsOneWidget);
+        final touchpad = tester.getRect(find.byType(TouchSurface));
+        expect(touchpad.contains(tester.getCenter(button)), isTrue);
+        expect(tester.getCenter(button).dy, lessThan(touchpad.top + 48));
+        await tester.tap(button);
+      }
+      expect(controller.actions, [
+        'browserBack',
+        'playPause',
+        'newTab',
+        'closeTab',
+        'nextTab',
+        'switchApp',
+      ]);
       expect(find.text('Teclado').hitTestable(), findsOneWidget);
-      await tester.tap(find.byTooltip('Más'));
+      await tester.tap(find.byTooltip('Activar botones físicos de volumen'));
+      await tester.pump();
+      expect(controller.volumeButtons, isTrue);
+      await tester.tap(find.byTooltip('Desactivar botones físicos de volumen'));
+      await tester.pump();
+      expect(controller.volumeButtons, isFalse);
+      await tester.tap(find.text('Energía'));
       await tester.pumpAndSettle();
-      expect(find.text('Energía'), findsOneWidget);
+      for (final label in ['Reiniciar', 'Suspender', 'Apagar']) {
+        expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+        expect(find.text(label), findsNothing);
+      }
+      expect(find.byTooltip('Diapositiva anterior'), findsNothing);
+      expect(find.text('Diapositiva siguiente'), findsNothing);
+
+      await tester.tap(find.byTooltip('Apagar'));
+      await tester.pumpAndSettle();
+      expect(controller.actions.last, 'prepare:shutdown');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(controller.actions.last, 'cancel:shutdown');
+
+      await tester.tap(find.text('Energía'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Reiniciar'));
+      await tester.pumpAndSettle();
+      expect(controller.actions.last, 'prepare:restart');
+      await tester.tap(find.text('Confirmar'));
+      await tester.pumpAndSettle();
+      expect(controller.actions.last, 'confirm:restart');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });
