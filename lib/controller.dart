@@ -687,6 +687,7 @@ class Controller extends ChangeNotifier {
             pin,
             monitor: capabilities['monitor'] == true,
             adaptive: capabilities['enhancedMonitor'] == true,
+            region: capabilities['monitorRegion'] == true,
           );
         }
         _heartbeat = Timer.periodic(
@@ -852,6 +853,7 @@ class Controller extends ChangeNotifier {
               message['display'],
               message['monitors'],
               blocked: message['otherDisplaysBlocked'] == true,
+              pointer: message['cursor'],
             );
             unawaited(screenPreview.open(message['id'], message['ticket']));
           case 'preview.denied'
@@ -1048,6 +1050,7 @@ class Controller extends ChangeNotifier {
       'id': screenPreview.begin(),
       if (screenPreview.directControl) 'mode': 'monitor',
       if (screenPreview.enhanced) 'enhanced': true,
+      if (screenPreview.regional) 'regional': true,
       if (screenPreview.enhanced && display != null) 'display': display,
       if (screenPreview.enhanced && viewport != null) ...{
         'width': viewport.$1,
@@ -1078,11 +1081,45 @@ class Controller extends ChangeNotifier {
     _control({
       'type': 'monitor.pointer',
       if (screenPreview.enhanced) 'id': screenPreview.requestId,
+      if (screenPreview.regional) 'revision': screenPreview.frameRevision,
       'phase': phase,
       'x': x,
       'y': y,
       'delta': ?delta,
     });
+  }
+
+  void updateMonitorRegion(Rect region, int revision) {
+    if (!screenPreview.regional || !screenPreview.active) return;
+    int edge(double fraction) => (fraction * 65535).round();
+    _control({
+      'type': 'preview.region',
+      'id': screenPreview.requestId,
+      'revision': revision,
+      'left': edge(region.left),
+      'top': edge(region.top),
+      'right': edge(region.right),
+      'bottom': edge(region.bottom),
+    });
+  }
+
+  String _zoomKey(String display) =>
+      'pc-monitor-zoom-${_target?.identity ?? _target?.endpoint}-$display';
+
+  Future<double?> restoreMonitorZoom(String display) async {
+    try {
+      return double.tryParse(await _storage.read(key: _zoomKey(display)) ?? '');
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<void> rememberMonitorZoom(String display, double value) async {
+    try {
+      await _storage.write(key: _zoomKey(display), value: value.toString());
+    } on Exception {
+      // Zoom is available even if the device cannot save preferences.
+    }
   }
 
   void move(int dx, int dy) =>

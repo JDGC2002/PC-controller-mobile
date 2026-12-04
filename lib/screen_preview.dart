@@ -41,6 +41,10 @@ class ScreenPreview extends ChangeNotifier {
   bool get supported => _uri != null;
   bool directControl = false;
   bool enhanced = false;
+  bool regional = false;
+  int frameRevision = 0;
+  ui.Rect frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
+  ui.Offset? cursor;
   List<PreviewDisplay> displays = const [];
   String? selectedDisplay;
   bool otherDisplaysBlocked = false;
@@ -51,11 +55,13 @@ class ScreenPreview extends ChangeNotifier {
     String pin, {
     bool monitor = false,
     bool adaptive = false,
+    bool region = false,
   }) {
     _uri = controlUri.replace(path: '/preview');
     _pin = pin;
     directControl = monitor;
     enhanced = monitor && adaptive;
+    regional = enhanced && region;
   }
 
   void acceptDisplays(
@@ -63,6 +69,7 @@ class ScreenPreview extends ChangeNotifier {
     Object? selected,
     Object? items, {
     required bool blocked,
+    Object? pointer,
   }) {
     if (request != _request || !_active || !enhanced || items is! List) return;
     displays = [
@@ -83,6 +90,12 @@ class ScreenPreview extends ChangeNotifier {
         ? selected
         : null;
     otherDisplaysBlocked = blocked;
+    cursor = switch (pointer) {
+      {'x': final num x, 'y': final num y}
+          when x >= 0 && x <= 1 && y >= 0 && y <= 1 =>
+        ui.Offset(x.toDouble(), y.toDouble()),
+      _ => null,
+    };
     notifyListeners();
   }
 
@@ -142,22 +155,32 @@ class ScreenPreview extends ChangeNotifier {
       socket.add(jsonEncode({'ticket': ticket}));
       await for (final data in socket.timeout(const Duration(seconds: 4))) {
         if (request != _request) return;
+        final header = regional ? 20 : 0;
         if (data is! List<int> ||
-            data.length > _maxFrameBytes ||
-            data.length < 4 ||
-            data[0] != 255 ||
-            data[1] != 216) {
+            data.length > _maxFrameBytes + header ||
+            data.length < 4 + header ||
+            data[header] != 255 ||
+            data[header + 1] != 216) {
           break;
         }
-        final frame = await _decode(
-          data is Uint8List ? data : Uint8List.fromList(data),
-        );
+        final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+        final frame = await _decode(Uint8List.sublistView(bytes, header));
         if (request != _request) {
           frame.dispose();
           return;
         }
         _image?.dispose();
         _image = frame;
+        if (regional) {
+          final fields = ByteData.sublistView(bytes, 0, header);
+          frameRevision = fields.getInt32(0);
+          frameRegion = ui.Rect.fromLTRB(
+            fields.getInt32(4) / 65535,
+            fields.getInt32(8) / 65535,
+            fields.getInt32(12) / 65535,
+            fields.getInt32(16) / 65535,
+          );
+        }
         notifyListeners();
         if (directControl && request == _request) socket.add(const [0]);
       }
@@ -186,6 +209,9 @@ class ScreenPreview extends ChangeNotifier {
     _client = null;
     _image?.dispose();
     _image = null;
+    frameRevision = 0;
+    frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
+    cursor = null;
     _active = false;
     message = reason;
     notifyListeners();
@@ -218,6 +244,7 @@ class ScreenPreview extends ChangeNotifier {
     _pin = null;
     directControl = false;
     enhanced = false;
+    regional = false;
     displays = const [];
     selectedDisplay = null;
     otherDisplaysBlocked = false;

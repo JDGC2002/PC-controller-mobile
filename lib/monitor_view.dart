@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -288,56 +290,12 @@ class _MonitorViewState extends State<MonitorView> {
                   );
                 }
                 final request = preview.requestId;
-                return LayoutBuilder(
-                  builder: (context, space) {
-                    final size = applyBoxFit(
-                      BoxFit.contain,
-                      Size(frame.width.toDouble(), frame.height.toDouble()),
-                      space.biggest,
-                    ).destination;
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Center(
-                          child: SizedBox.fromSize(
-                            size: size,
-                            child: MonitorSurface(
-                              key: ValueKey(request),
-                              enabled: preview.directControl,
-                              onTouch: widget.resetKeyboard,
-                              send: (phase, x, y, {delta}) {
-                                if (preview.requestId == request)
-                                  controller.monitorPointer(
-                                    phase,
-                                    x,
-                                    y,
-                                    delta: delta,
-                                  );
-                              },
-                              child: RawImage(
-                                image: frame,
-                                fit: BoxFit.fill,
-                                filterQuality: FilterQuality.low,
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (!preview.directControl)
-                          const Align(
-                            alignment: Alignment.bottomCenter,
-                            child: ColoredBox(
-                              color: Colors.black87,
-                              child: Padding(
-                                padding: EdgeInsets.all(8),
-                                child: Text(
-                                  'Actualiza la app de Windows para tocar el monitor.',
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
+                return _ZoomableMonitor(
+                  key: ValueKey(request),
+                  controller: controller,
+                  request: request,
+                  frame: frame,
+                  onTouch: widget.resetKeyboard,
                 );
               },
             );
@@ -419,6 +377,287 @@ typedef MonitorPointer = void Function(
   int? delta,
 });
 
+const _fullMonitor = Rect.fromLTWH(0, 0, 1, 1);
+
+class _ZoomableMonitor extends StatefulWidget {
+  const _ZoomableMonitor({
+    super.key,
+    required this.controller,
+    required this.request,
+    required this.frame,
+    required this.onTouch,
+  });
+
+  final Controller controller;
+  final int request;
+  final ui.Image frame;
+  final VoidCallback onTouch;
+
+  @override
+  State<_ZoomableMonitor> createState() => _ZoomableMonitorState();
+}
+
+class _ZoomableMonitorState extends State<_ZoomableMonitor> {
+  double _zoom = 1;
+  Offset _center = const Offset(.5, .5);
+  Rect _requested = _fullMonitor;
+  Size _area = Size.zero;
+  Size _whole = Size.zero;
+  int _revision = 0;
+  Timer? _regionUpdate;
+  bool _interacted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final preview = widget.controller.screenPreview;
+    _center = preview.cursor ?? _center;
+    final id = preview.selectedDisplay;
+    if (id != null) {
+      unawaited(
+        widget.controller.restoreMonitorZoom(id).then((value) {
+          if (mounted && !_interacted && value != null && value.isFinite) {
+            setState(() => _zoom = value.clamp(1.0, 8.0));
+          }
+        }),
+      );
+    }
+  }
+
+  Rect _region(double zoom, Offset center) {
+    double extent(double available, double full) =>
+        math.min(1.0, available / (full * zoom));
+    final width = extent(_area.width, _whole.width);
+    final height = extent(_area.height, _whole.height);
+    return Rect.fromLTWH(
+      (center.dx - width / 2).clamp(0.0, 1 - width),
+      (center.dy - height / 2).clamp(0.0, 1 - height),
+      width,
+      height,
+    );
+  }
+
+  void _requestRegion(Rect desired) {
+    if (desired == _requested) return;
+    _requested = desired;
+    _regionUpdate ??= Timer(const Duration(milliseconds: 70), () {
+      _regionUpdate = null;
+      if (widget.controller.screenPreview.requestId == widget.request) {
+        widget.controller.updateMonitorRegion(_requested, ++_revision);
+      }
+    });
+  }
+
+  void _save() {
+    final id = widget.controller.screenPreview.selectedDisplay;
+    if (id != null) unawaited(widget.controller.rememberMonitorZoom(id, _zoom));
+  }
+
+  void _setZoom(double value, {Offset? focal}) {
+    _interacted = true;
+    final next = value.clamp(1.0, 8.0);
+    final previous = _region(_zoom, _center);
+    final anchor = focal == null
+        ? (_zoom == 1 ? _center : previous.center)
+        : previous.topLeft +
+              Offset(focal.dx * previous.width, focal.dy * previous.height);
+    final extent = _region(next, anchor).size;
+    setState(() {
+      _zoom = next;
+      _center =
+          anchor +
+          (focal == null
+              ? Offset.zero
+              : Offset(
+                  (.5 - focal.dx) * extent.width,
+                  (.5 - focal.dy) * extent.height,
+                ));
+    });
+    if (focal == null) _save();
+  }
+
+  @override
+  void dispose() {
+    _regionUpdate?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      _area = constraints.biggest;
+      if (_area.isEmpty) return const SizedBox.shrink();
+      final preview = widget.controller.screenPreview;
+      final display = preview.displays
+          .where((item) => item.id == preview.selectedDisplay)
+          .firstOrNull;
+      final screen = Size(
+        (display?.width ?? widget.frame.width).toDouble(),
+        (display?.height ?? widget.frame.height).toDouble(),
+      );
+      _whole = applyBoxFit(BoxFit.contain, screen, _area).destination;
+      final region = _region(_zoom, _center);
+      if (preview.regional) _requestRegion(region);
+      final size = Size(
+        _whole.width * region.width * _zoom,
+        _whole.height * region.height * _zoom,
+      );
+      final received = preview.frameRegion;
+      final stable =
+          !preview.regional ||
+          (preview.frameRevision == _revision && _regionUpdate == null);
+      final firstZoom =
+          (math.max(_area.width / _whole.width, _area.height / _whole.height) *
+                  1.2)
+              .clamp(1.6, 3.0);
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Center(
+            child: SizedBox.fromSize(
+              size: size,
+              child: MonitorSurface(
+                enabled: preview.directControl,
+                onTouch: widget.onTouch,
+                onZoom: (factor, focal) =>
+                    _setZoom(_zoom * factor, focal: focal),
+                onZoomEnd: _save,
+                send: (phase, x, y, {delta}) {
+                  if (preview.requestId != widget.request) return;
+                  if (!stable && phase != 'cancel' && phase != 'up') return;
+                  widget.controller.monitorPointer(
+                    phase,
+                    ((region.left + region.width * x / 65535) * 65535).round(),
+                    ((region.top + region.height * y / 65535) * 65535).round(),
+                    delta: delta,
+                  );
+                },
+                child: ClipRect(
+                  child: CustomPaint(
+                    painter: _MonitorImage(widget.frame, received, region),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 6,
+            bottom: 6,
+            child: Material(
+              color: Colors.black87,
+              borderRadius: BorderRadius.circular(8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: 'Ver todo',
+                    icon: const Icon(Icons.fit_screen_outlined),
+                    onPressed: _zoom == 1 ? null : () => _setZoom(1),
+                  ),
+                  IconButton(
+                    tooltip: 'Reducir zoom',
+                    icon: const Icon(Icons.remove),
+                    onPressed: _zoom == 1 ? null : () => _setZoom(_zoom / 1.4),
+                  ),
+                  IconButton(
+                    tooltip: 'Aumentar zoom',
+                    icon: const Icon(Icons.add),
+                    onPressed: _zoom >= 8
+                        ? null
+                        : () => _setZoom(_zoom == 1 ? firstZoom : _zoom * 1.4),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_zoom > 1)
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: Semantics(
+                label: 'Minimapa del monitor',
+                child: SizedBox(
+                  width: math.min(112, _area.width * .33),
+                  height: 44,
+                  child: LayoutBuilder(
+                    builder: (context, map) {
+                      void reposition(Offset at) => setState(() {
+                        _center = Offset(
+                          (at.dx / map.maxWidth).clamp(0.0, 1.0),
+                          (at.dy / map.maxHeight).clamp(0.0, 1.0),
+                        );
+                      });
+                      return GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTapDown: (event) => reposition(event.localPosition),
+                        onPanUpdate: (event) => reposition(event.localPosition),
+                        child: ColoredBox(
+                          color: Colors.black87,
+                          child: Stack(
+                            children: [
+                              Positioned(
+                                left: region.left * map.maxWidth,
+                                top: region.top * map.maxHeight,
+                                width: region.width * map.maxWidth,
+                                height: region.height * map.maxHeight,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: Theme.of(context).colorScheme.primary
+                                        .withValues(alpha: .28),
+                                    border: Border.all(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary,
+                                      width: 2,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+class _MonitorImage extends CustomPainter {
+  const _MonitorImage(this.frame, this.received, this.visible);
+  final ui.Image frame;
+  final Rect received;
+  final Rect visible;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final x = size.width / visible.width;
+    final y = size.height / visible.height;
+    canvas.drawImageRect(
+      frame,
+      Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble()),
+      Rect.fromLTWH(
+        (received.left - visible.left) * x,
+        (received.top - visible.top) * y,
+        received.width * x,
+        received.height * y,
+      ),
+      Paint()..filterQuality = FilterQuality.low,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_MonitorImage oldDelegate) =>
+      oldDelegate.frame != frame ||
+      oldDelegate.received != received ||
+      oldDelegate.visible != visible;
+}
+
 class MonitorSurface extends StatefulWidget {
   const MonitorSurface({
     super.key,
@@ -426,19 +665,23 @@ class MonitorSurface extends StatefulWidget {
     required this.send,
     required this.onTouch,
     required this.child,
+    this.onZoom,
+    this.onZoomEnd,
   });
 
   final bool enabled;
   final MonitorPointer send;
   final VoidCallback onTouch;
   final Widget child;
+  final void Function(double factor, Offset focal)? onZoom;
+  final VoidCallback? onZoomEnd;
 
   @override
   State<MonitorSurface> createState() => _MonitorSurfaceState();
 }
 
 class _MonitorSurfaceState extends State<MonitorSurface> {
-  final _fingers = <int>{};
+  final _fingers = <int, Offset>{};
   Offset _origin = Offset.zero;
   Offset _latest = Offset.zero;
   Size _size = Size.zero;
@@ -448,6 +691,10 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
   bool _scrolling = false;
   bool _rightClicked = false;
   double _wheel = 0;
+  double _distance = 0;
+  Offset _midpoint = Offset.zero;
+  bool _pinching = false;
+  bool _multiDecided = false;
 
   void _send(String phase, Offset at, {int? delta}) {
     int coordinate(double value, double limit) =>
@@ -462,8 +709,8 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
   }
 
   void _down(PointerDownEvent event) {
-    if (!widget.enabled) return;
-    _fingers.add(event.pointer);
+    if (!widget.enabled && widget.onZoom == null) return;
+    _fingers[event.pointer] = event.localPosition;
     if (_fingers.length == 1) {
       widget.onTouch();
       _origin = _latest = event.localPosition;
@@ -483,15 +730,47 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
       if (_dragging) _send('up', _latest);
       _dragging = false;
       _scrolling = true;
+      if (_fingers.length == 2 && !_multiDecided) {
+        final pair = _fingers.values.toList();
+        _distance = (pair.first - pair.last).distance;
+        _midpoint = (pair.first + pair.last) / 2;
+      }
     }
   }
 
   void _moved(PointerMoveEvent event) {
-    if (!_fingers.contains(event.pointer)) return;
+    if (!_fingers.containsKey(event.pointer)) return;
+    _fingers[event.pointer] = event.localPosition;
     _latest = event.localPosition;
     if (_scrolling) {
-      if (_fingers.length < 2) return;
-      _wheel += event.delta.dy / _fingers.length;
+      if (_fingers.length != 2) return;
+      final pair = _fingers.values.toList();
+      final distance = (pair.first - pair.last).distance;
+      final midpoint = (pair.first + pair.last) / 2;
+      if (!_multiDecided) {
+        if (widget.onZoom != null &&
+            (distance - _distance).abs() >= 12 &&
+            _distance > 1) {
+          _pinching = _multiDecided = true;
+        } else if (widget.onZoom == null ||
+            (midpoint - _midpoint).distance >= 14) {
+          _multiDecided = true;
+        } else {
+          return;
+        }
+      }
+      if (_pinching && _distance > 1) {
+        widget.onZoom?.call(
+          distance / _distance,
+          Offset(
+            (midpoint.dx / _size.width).clamp(0.0, 1.0),
+            (midpoint.dy / _size.height).clamp(0.0, 1.0),
+          ),
+        );
+        _distance = distance;
+        return;
+      }
+      _wheel += event.delta.dy / 2;
       final steps = (_wheel / 24).truncate();
       if (steps != 0) {
         _wheel -= steps * 24;
@@ -513,7 +792,7 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
   }
 
   void _up(PointerEvent event, {required bool canceled}) {
-    if (!_fingers.remove(event.pointer) || _fingers.isNotEmpty) return;
+    if (_fingers.remove(event.pointer) == null || _fingers.isNotEmpty) return;
     _hold?.cancel();
     _move?.cancel();
     _move = null;
@@ -523,6 +802,8 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
       _send('click', event.localPosition);
     }
     _dragging = _scrolling = _rightClicked = false;
+    if (_pinching) widget.onZoomEnd?.call();
+    _pinching = _multiDecided = false;
     _wheel = 0;
   }
 
