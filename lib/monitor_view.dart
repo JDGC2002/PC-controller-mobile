@@ -95,9 +95,7 @@ class _MonitorViewState extends State<MonitorView> {
   void dispose() {
     _resize?.cancel();
     _thumbnailTimer?.cancel();
-    if (widget.controller.screenPreview.active) {
-      widget.controller.togglePreview();
-    }
+    widget.controller.stopPreview();
     unawaited(_setFullscreen(false));
     super.dispose();
   }
@@ -532,9 +530,10 @@ class _MonitorViewState extends State<MonitorView> {
                 }
                 final request = preview.requestId;
                 return _ZoomableMonitor(
-                  key: ValueKey(request),
+                  key: ValueKey((request, preview.selection)),
                   controller: controller,
                   request: request,
+                  selection: preview.selection,
                   frame: frame,
                   onTouch: widget.resetKeyboard,
                 );
@@ -774,12 +773,14 @@ class _ZoomableMonitor extends StatefulWidget {
     super.key,
     required this.controller,
     required this.request,
+    required this.selection,
     required this.frame,
     required this.onTouch,
   });
 
   final Controller controller;
   final int request;
+  final int selection;
   final ui.Image frame;
   final VoidCallback onTouch;
 
@@ -832,7 +833,9 @@ class _ZoomableMonitorState extends State<_ZoomableMonitor> {
     _requested = desired;
     _regionUpdate ??= Timer(const Duration(milliseconds: 70), () {
       _regionUpdate = null;
-      if (widget.controller.screenPreview.requestId == widget.request) {
+      final preview = widget.controller.screenPreview;
+      if (preview.requestId == widget.request &&
+          preview.selection == widget.selection) {
         widget.controller.updateMonitorRegion(_requested, ++_revision);
       }
     });
@@ -915,7 +918,10 @@ class _ZoomableMonitorState extends State<_ZoomableMonitor> {
                     _setZoom(_zoom * factor, focal: focal),
                 onZoomEnd: _save,
                 send: (phase, x, y, {delta}) {
-                  if (preview.requestId != widget.request) return;
+                  if (preview.requestId != widget.request ||
+                      preview.selection != widget.selection) {
+                    return;
+                  }
                   if (!stable && phase != 'cancel' && phase != 'up') return;
                   widget.controller.monitorPointer(
                     phase,

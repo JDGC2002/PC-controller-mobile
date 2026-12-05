@@ -691,6 +691,7 @@ class Controller extends ChangeNotifier {
             adapt: capabilities['displayAdapt'] == true,
             adaptAcrossMonitors:
                 capabilities['displayAdaptAcrossMonitors'] == true,
+            liveSelection: capabilities['liveMonitorSelection'] == true,
             thumbnails: capabilities['monitorThumbnails'] == true,
             thumbnailBatch: capabilities['monitorThumbnailBatch'] == true,
             sound:
@@ -865,6 +866,16 @@ class Controller extends ChangeNotifier {
               pointer: message['cursor'],
             );
             unawaited(screenPreview.open(message['id'], message['ticket']));
+          case 'preview.selection'
+              when message['id'] is int && message['selection'] is int:
+            screenPreview.acceptSelection(
+              message['id'],
+              message['selection'],
+              message['display'],
+              message['monitors'],
+              blocked: message['otherDisplaysBlocked'] == true,
+              pointer: message['cursor'],
+            );
           case 'preview.denied'
               when message['id'] is int && message['message'] is String:
             screenPreview.deny(message['id'], message['message']);
@@ -1044,11 +1055,15 @@ class Controller extends ChangeNotifier {
   void togglePreview() {
     if (!connected || !screenPreview.supported) return;
     if (screenPreview.active) {
-      screenPreview.stop();
-      _control({'type': 'preview.stop'});
+      stopPreview();
     } else {
       _startPreview(screenPreview.selectedDisplay);
     }
+  }
+
+  void stopPreview() {
+    screenPreview.stop();
+    _control({'type': 'preview.stop'});
   }
 
   void selectDisplay(String id) {
@@ -1057,6 +1072,10 @@ class Controller extends ChangeNotifier {
         id == screenPreview.selectedDisplay ||
         !screenPreview.displays.any((item) => item.id == id))
       return;
+    if (screenPreview.canSwitchInStream) {
+      _switchPreviewDisplay(id);
+      return;
+    }
     screenPreview.stop(
       switching: screenPreview.sessionAdaptation && screenPreview.active,
     );
@@ -1096,10 +1115,24 @@ class Controller extends ChangeNotifier {
 
   void refreshDisplays() {
     if (!connected || !screenPreview.enhanced) return;
+    final display = screenPreview.selectedDisplay;
+    if (display != null && screenPreview.canSwitchInStream) {
+      _switchPreviewDisplay(display);
+      return;
+    }
     screenPreview.stop(
       switching: screenPreview.sessionAdaptation && screenPreview.active,
     );
-    _startPreview(screenPreview.selectedDisplay);
+    _startPreview(display);
+  }
+
+  void _switchPreviewDisplay(String id) {
+    _control({
+      'type': 'preview.select',
+      'id': screenPreview.requestId,
+      'selection': screenPreview.switchDisplay(id),
+      'display': id,
+    });
   }
 
   void _startPreview(String? display) {
@@ -1111,6 +1144,7 @@ class Controller extends ChangeNotifier {
       if (screenPreview.enhanced) 'enhanced': true,
       if (screenPreview.regional) 'regional': true,
       if (screenPreview.adaptable) 'adaptable': true,
+      if (screenPreview.liveSelection) 'liveSelection': true,
       'monitorSession': ?screenPreview.monitorSession,
       if (screenPreview.enhanced && display != null) 'display': display,
       if (screenPreview.enhanced && viewport != null) ...{
@@ -1143,6 +1177,7 @@ class Controller extends ChangeNotifier {
       'type': 'monitor.pointer',
       if (screenPreview.enhanced) 'id': screenPreview.requestId,
       if (screenPreview.regional) 'revision': screenPreview.frameRevision,
+      if (screenPreview.liveSelection) 'selection': screenPreview.selection,
       if (screenPreview.frameDisplaySize case final dimensions?) ...{
         'screenWidth': dimensions.width.toInt(),
         'screenHeight': dimensions.height.toInt(),
@@ -1172,6 +1207,7 @@ class Controller extends ChangeNotifier {
       'type': 'preview.region',
       'id': screenPreview.requestId,
       'revision': revision,
+      if (screenPreview.liveSelection) 'selection': screenPreview.selection,
       'left': edge(region.left),
       'top': edge(region.top),
       'right': edge(region.right),

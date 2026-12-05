@@ -49,6 +49,12 @@ class ScreenPreview extends ChangeNotifier {
   bool regional = false;
   bool adaptable = false;
   bool sessionAdaptation = false;
+  bool liveSelection = false;
+  int _selection = 0;
+  int get selection => _selection;
+  bool _selectionAccepted = true;
+  bool get canSwitchInStream =>
+      liveSelection && _active && (_image != null || _selection > 0);
   String? monitorSession;
   bool thumbnailsSupported = false;
   bool batchThumbnails = false;
@@ -77,6 +83,7 @@ class ScreenPreview extends ChangeNotifier {
     bool region = false,
     bool adapt = false,
     bool adaptAcrossMonitors = false,
+    bool liveSelection = false,
     bool thumbnails = false,
     bool thumbnailBatch = false,
     bool sound = false,
@@ -88,9 +95,43 @@ class ScreenPreview extends ChangeNotifier {
     regional = enhanced && region;
     adaptable = regional && adapt;
     sessionAdaptation = adaptable && adaptAcrossMonitors;
+    this.liveSelection = sessionAdaptation && liveSelection;
     thumbnailsSupported = enhanced && thumbnails;
     batchThumbnails = thumbnailsSupported && thumbnailBatch;
     audio.configure(directControl && sound ? controlUri : null, pin);
+  }
+
+  int switchDisplay(String id) {
+    final selection = ++_selection;
+    _selectionAccepted = false;
+    selectedDisplay = id;
+    _clearFrame();
+    notifyListeners();
+    return selection;
+  }
+
+  void acceptSelection(
+    int request,
+    int selection,
+    Object? selected,
+    Object? items, {
+    required bool blocked,
+    Object? pointer,
+  }) {
+    if (request != _request ||
+        !_active ||
+        !liveSelection ||
+        selection != _selection) {
+      return;
+    }
+    _selectionAccepted = true;
+    acceptDisplays(
+      request,
+      selected,
+      items,
+      blocked: blocked,
+      pointer: pointer,
+    );
   }
 
   void acceptDisplays(
@@ -217,7 +258,9 @@ class ScreenPreview extends ChangeNotifier {
       socket.add(jsonEncode({'ticket': ticket}));
       await for (final data in socket.timeout(const Duration(seconds: 4))) {
         if (request != _request) return;
-        final header = adaptable
+        final header = liveSelection
+            ? 32
+            : adaptable
             ? 28
             : regional
             ? 20
@@ -230,10 +273,24 @@ class ScreenPreview extends ChangeNotifier {
           break;
         }
         final bytes = data is Uint8List ? data : Uint8List.fromList(data);
+        final selection = liveSelection
+            ? ByteData.sublistView(bytes).getInt32(28)
+            : 0;
+        bool currentSelection() =>
+            selection == _selection && _selectionAccepted;
+        if (!currentSelection()) {
+          socket.add(const [0]);
+          continue;
+        }
         final frame = await _decode(Uint8List.sublistView(bytes, header));
         if (request != _request) {
           frame.dispose();
           return;
+        }
+        if (!currentSelection()) {
+          frame.dispose();
+          socket.add(const [0]);
+          continue;
         }
         _image?.dispose();
         _image = frame;
@@ -300,20 +357,13 @@ class ScreenPreview extends ChangeNotifier {
     unawaited(socket?.close().then<void>((_) {}, onError: (_) {}));
     _client?.close(force: true);
     _client = null;
-    _image?.dispose();
-    _image = null;
     if (!switching) {
       _thumbnails.clear();
       monitorSession = null;
     }
-    _overview?.dispose();
-    _overview = null;
-    frameRevision = 0;
-    frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
-    cursor = null;
-    frameDisplaySize = null;
-    _originalDisplaySize = null;
-    _sawTemporaryMode = false;
+    _clearFrame();
+    _selection = 0;
+    _selectionAccepted = true;
     _trialTimer?.cancel();
     if (!switching || displayAdaptation?['status'] != 'kept') {
       displayAdaptation = null;
@@ -322,6 +372,19 @@ class ScreenPreview extends ChangeNotifier {
     _active = false;
     message = reason;
     notifyListeners();
+  }
+
+  void _clearFrame() {
+    _image?.dispose();
+    _image = null;
+    _overview?.dispose();
+    _overview = null;
+    frameRevision = 0;
+    frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
+    cursor = null;
+    frameDisplaySize = null;
+    _originalDisplaySize = null;
+    _sawTemporaryMode = false;
   }
 
   static Future<ui.Image> _decode(Uint8List bytes) async {
@@ -389,6 +452,7 @@ class ScreenPreview extends ChangeNotifier {
     regional = false;
     adaptable = false;
     sessionAdaptation = false;
+    liveSelection = false;
     thumbnailsSupported = false;
     batchThumbnails = false;
     audio.configure(null, null);
