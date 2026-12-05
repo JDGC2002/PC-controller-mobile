@@ -31,6 +31,8 @@ class _MonitorViewState extends State<MonitorView> {
   static const _buttonSize = 48.0;
   late final Listenable _state;
   bool _typing = false;
+  bool _showPreviews = true;
+  bool _showQuickActions = true;
   (int, int)? _viewport;
   Timer? _resize;
   Timer? _thumbnailTimer;
@@ -50,6 +52,7 @@ class _MonitorViewState extends State<MonitorView> {
     _thumbnailTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
       final preview = controller.screenPreview;
       if (_typing ||
+          !_showPreviews ||
           !preview.active ||
           !preview.thumbnailsSupported ||
           preview.displays.length < 2)
@@ -194,7 +197,9 @@ class _MonitorViewState extends State<MonitorView> {
             title: const Text('Adaptar pantalla del PC'),
             content: Text(switch (status) {
               'offered' =>
-                'Actual  ${state?['current']}\nPropuesta  ${state?['proposed']}\n\nWindows volverá al modo anterior al salir de esta vista.',
+                'Actual  ${state?['current']}\nPropuesta  ${state?['proposed']}\n\n'
+                    '${(state?['adaptedCount'] as int? ?? 1) > 1 ? 'El cambio abarca ${state?['adaptedCount']} monitores compatibles. ' : ''}'
+                    'Windows volverá al modo anterior al salir de esta vista.',
               'trial' =>
                 'Prueba activa · ${preview.trialSeconds} s para confirmar.',
               _ =>
@@ -398,7 +403,13 @@ class _MonitorViewState extends State<MonitorView> {
         ];
         if (landscape) {
           return SingleChildScrollView(
-            child: Wrap(children: [...music, ...tabs, ...browser]),
+            child: Column(
+              children: [
+                Row(mainAxisSize: MainAxisSize.min, children: music),
+                const Divider(height: 1),
+                Wrap(children: [...tabs, ...browser]),
+              ],
+            ),
           );
         }
         if (compact) {
@@ -431,16 +442,6 @@ class _MonitorViewState extends State<MonitorView> {
           builder: (context, viewport) {
             final landscape =
                 viewport.maxWidth > viewport.maxHeight + keyboardInset;
-            final shortcutCount =
-                NavigationShortcut.tabsAndWindows.length +
-                NavigationShortcut.browser.length +
-                3;
-            final oneColumn =
-                landscape &&
-                viewport.maxHeight >=
-                    (shortcutCount + (preview.adaptable ? 5 : 4)) *
-                            _buttonSize +
-                        1;
             final controls = Wrap(
               children: [
                 SizedBox.square(
@@ -474,9 +475,9 @@ class _MonitorViewState extends State<MonitorView> {
                                   ? 'Restaurar resolución del PC'
                                   : 'Adaptar pantalla del PC',
                               isSelected: adapted,
-                              icon: const Icon(Icons.aspect_ratio),
-                              selectedIcon: const Icon(
-                                Icons.settings_backup_restore,
+                              icon: const _DisplaySizeIcon(contracting: false),
+                              selectedIcon: const _DisplaySizeIcon(
+                                contracting: true,
                               ),
                               onPressed:
                                   preview.image == null || status == 'applying'
@@ -543,7 +544,25 @@ class _MonitorViewState extends State<MonitorView> {
               builder: (context, space) => Column(
                 children: [
                   if (!_typing && space.maxHeight >= 170)
-                    _displayStrip(controller),
+                    ListenableBuilder(
+                      listenable: preview,
+                      builder: (_, _) => preview.displays.length < 2
+                          ? const SizedBox.shrink()
+                          : Column(
+                              children: [
+                                _PanelHandle(
+                                  vertical: true,
+                                  expanded: _showPreviews,
+                                  label: _showPreviews
+                                      ? 'Ocultar miniaturas'
+                                      : 'Mostrar miniaturas',
+                                  onChange: (visible) =>
+                                      setState(() => _showPreviews = visible),
+                                ),
+                                if (_showPreviews) _displayStrip(controller),
+                              ],
+                            ),
+                    ),
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, area) {
@@ -578,16 +597,26 @@ class _MonitorViewState extends State<MonitorView> {
               return Row(
                 children: [
                   Expanded(child: monitor),
-                  SizedBox(
-                    width: (oneColumn ? 1 : 2) * _buttonSize,
-                    child: Column(
-                      children: [
-                        controls,
-                        const Divider(height: 1),
-                        Expanded(child: navigation),
-                      ],
-                    ),
+                  _PanelHandle(
+                    vertical: false,
+                    expanded: _showQuickActions,
+                    label: _showQuickActions
+                        ? 'Ocultar accesos rápidos'
+                        : 'Mostrar accesos rápidos',
+                    onChange: (visible) =>
+                        setState(() => _showQuickActions = visible),
                   ),
+                  if (_showQuickActions)
+                    SizedBox(
+                      width: 3 * _buttonSize,
+                      child: Column(
+                        children: [
+                          controls,
+                          const Divider(height: 1),
+                          Expanded(child: navigation),
+                        ],
+                      ),
+                    ),
                 ],
               );
             }
@@ -618,6 +647,125 @@ typedef MonitorPointer = void Function(
   int y, {
   int? delta,
 });
+
+class _PanelHandle extends StatefulWidget {
+  const _PanelHandle({
+    required this.vertical,
+    required this.expanded,
+    required this.label,
+    required this.onChange,
+  });
+
+  final bool vertical;
+  final bool expanded;
+  final String label;
+  final ValueChanged<bool> onChange;
+
+  @override
+  State<_PanelHandle> createState() => _PanelHandleState();
+}
+
+class _PanelHandleState extends State<_PanelHandle> {
+  double _travel = 0;
+
+  void _start(DragStartDetails _) => _travel = 0;
+  void _update(DragUpdateDetails event) => _travel += event.primaryDelta ?? 0;
+  void _end(DragEndDetails event) {
+    final velocity = event.primaryVelocity ?? 0;
+    if (_travel.abs() < 16 && velocity.abs() < 100) return;
+    final positive = (_travel.abs() >= 16 ? _travel : velocity) > 0;
+    widget.onChange(widget.vertical ? positive : !positive);
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    label: widget.label,
+    child: Tooltip(
+      message: widget.label,
+      excludeFromSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => widget.onChange(!widget.expanded),
+        onVerticalDragStart: widget.vertical ? _start : null,
+        onVerticalDragUpdate: widget.vertical ? _update : null,
+        onVerticalDragEnd: widget.vertical ? _end : null,
+        onHorizontalDragStart: widget.vertical ? null : _start,
+        onHorizontalDragUpdate: widget.vertical ? null : _update,
+        onHorizontalDragEnd: widget.vertical ? null : _end,
+        child: SizedBox(
+          width: widget.vertical ? 84 : 24,
+          height: widget.vertical ? 24 : 76,
+          child: Center(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surface,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(
+                widget.vertical
+                    ? (widget.expanded
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down)
+                    : (widget.expanded
+                          ? Icons.chevron_right
+                          : Icons.chevron_left),
+                size: 20,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _DisplaySizeIcon extends StatelessWidget {
+  const _DisplaySizeIcon({required this.contracting});
+  final bool contracting;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: const Size.square(24),
+    painter: _DisplaySizePainter(
+      IconTheme.of(context).color ?? Colors.white,
+      contracting,
+    ),
+  );
+}
+
+class _DisplaySizePainter extends CustomPainter {
+  const _DisplaySizePainter(this.color, this.contracting);
+  final Color color;
+  final bool contracting;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final pen = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final center = size.center(Offset.zero);
+    final inset = contracting ? 4.0 : 8.0;
+    final arm = contracting ? -4.0 : 4.0;
+    for (final x in [-1, 1]) {
+      for (final y in [-1, 1]) {
+        final corner = center + Offset(x * inset, y * inset);
+        final path = Path()
+          ..moveTo(corner.dx - x * arm, corner.dy)
+          ..lineTo(corner.dx, corner.dy)
+          ..lineTo(corner.dx, corner.dy - y * arm);
+        canvas.drawPath(path, pen);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DisplaySizePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.contracting != contracting;
+}
 
 const _fullMonitor = Rect.fromLTWH(0, 0, 1, 1);
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -47,6 +48,8 @@ class ScreenPreview extends ChangeNotifier {
   bool enhanced = false;
   bool regional = false;
   bool adaptable = false;
+  bool sessionAdaptation = false;
+  String? monitorSession;
   bool thumbnailsSupported = false;
   bool batchThumbnails = false;
   final audio = MonitorAudio();
@@ -73,6 +76,7 @@ class ScreenPreview extends ChangeNotifier {
     bool adaptive = false,
     bool region = false,
     bool adapt = false,
+    bool adaptAcrossMonitors = false,
     bool thumbnails = false,
     bool thumbnailBatch = false,
     bool sound = false,
@@ -83,6 +87,7 @@ class ScreenPreview extends ChangeNotifier {
     enhanced = monitor && adaptive;
     regional = enhanced && region;
     adaptable = regional && adapt;
+    sessionAdaptation = adaptable && adaptAcrossMonitors;
     thumbnailsSupported = enhanced && thumbnails;
     batchThumbnails = thumbnailsSupported && thumbnailBatch;
     audio.configure(directControl && sound ? controlUri : null, pin);
@@ -150,6 +155,13 @@ class ScreenPreview extends ChangeNotifier {
   }
 
   int begin() {
+    if (sessionAdaptation && monitorSession == null) {
+      final random = Random.secure();
+      monitorSession = List.generate(
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+    }
     _active = true;
     message = null;
     final request = ++_request;
@@ -279,7 +291,7 @@ class ScreenPreview extends ChangeNotifier {
     }
   }
 
-  void stop({String? reason}) {
+  void stop({String? reason, bool switching = false}) {
     audio.stop();
     ++_request;
     _ticketDeadline?.cancel();
@@ -290,7 +302,10 @@ class ScreenPreview extends ChangeNotifier {
     _client = null;
     _image?.dispose();
     _image = null;
-    _thumbnails.clear();
+    if (!switching) {
+      _thumbnails.clear();
+      monitorSession = null;
+    }
     _overview?.dispose();
     _overview = null;
     frameRevision = 0;
@@ -300,7 +315,9 @@ class ScreenPreview extends ChangeNotifier {
     _originalDisplaySize = null;
     _sawTemporaryMode = false;
     _trialTimer?.cancel();
-    displayAdaptation = null;
+    if (!switching || displayAdaptation?['status'] != 'kept') {
+      displayAdaptation = null;
+    }
     trialSeconds = 0;
     _active = false;
     message = reason;
@@ -332,6 +349,12 @@ class ScreenPreview extends ChangeNotifier {
   void updateDisplayAdaptation(Map<String, dynamic> event) {
     if (event['id'] != _request || !_active || !adaptable) return;
     _trialTimer?.cancel();
+    if (event['status'] == 'normal') {
+      displayAdaptation = null;
+      trialSeconds = 0;
+      notifyListeners();
+      return;
+    }
     final previousOperation = displayAdaptation?['operation'];
     if (event['status'] == 'applying') {
       _originalDisplaySize = frameDisplaySize;
@@ -365,6 +388,7 @@ class ScreenPreview extends ChangeNotifier {
     enhanced = false;
     regional = false;
     adaptable = false;
+    sessionAdaptation = false;
     thumbnailsSupported = false;
     batchThumbnails = false;
     audio.configure(null, null);

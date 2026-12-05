@@ -689,6 +689,8 @@ class Controller extends ChangeNotifier {
             adaptive: capabilities['enhancedMonitor'] == true,
             region: capabilities['monitorRegion'] == true,
             adapt: capabilities['displayAdapt'] == true,
+            adaptAcrossMonitors:
+                capabilities['displayAdaptAcrossMonitors'] == true,
             thumbnails: capabilities['monitorThumbnails'] == true,
             thumbnailBatch: capabilities['monitorThumbnailBatch'] == true,
             sound:
@@ -1055,7 +1057,9 @@ class Controller extends ChangeNotifier {
         id == screenPreview.selectedDisplay ||
         !screenPreview.displays.any((item) => item.id == id))
       return;
-    screenPreview.stop();
+    screenPreview.stop(
+      switching: screenPreview.sessionAdaptation && screenPreview.active,
+    );
     _startPreview(id);
   }
 
@@ -1092,7 +1096,9 @@ class Controller extends ChangeNotifier {
 
   void refreshDisplays() {
     if (!connected || !screenPreview.enhanced) return;
-    screenPreview.stop();
+    screenPreview.stop(
+      switching: screenPreview.sessionAdaptation && screenPreview.active,
+    );
     _startPreview(screenPreview.selectedDisplay);
   }
 
@@ -1105,6 +1111,7 @@ class Controller extends ChangeNotifier {
       if (screenPreview.enhanced) 'enhanced': true,
       if (screenPreview.regional) 'regional': true,
       if (screenPreview.adaptable) 'adaptable': true,
+      'monitorSession': ?screenPreview.monitorSession,
       if (screenPreview.enhanced && display != null) 'display': display,
       if (screenPreview.enhanced && viewport != null) ...{
         'width': viewport.$1,

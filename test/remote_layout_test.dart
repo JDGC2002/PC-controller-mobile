@@ -110,6 +110,9 @@ void main() {
         'test-pin',
         monitor: true,
         adaptive: true,
+        region: true,
+        adapt: true,
+        adaptAcrossMonitors: true,
         thumbnails: true,
       );
       await tester.pumpWidget(
@@ -120,7 +123,9 @@ void main() {
       await tester.tap(find.byTooltip('Ver pantalla'));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(milliseconds: 200));
-      expect(preview.viewport, (1184, 640));
+      expect(preview.viewport, (1024, 640));
+      final monitorSession = preview.monitorSession;
+      expect(monitorSession, matches(RegExp(r'^[a-f0-9]{32}$')));
       final firstRequest = preview.requestId;
       const displays = [
         {'id': '1', 'index': 1, 'primary': true, 'width': 1920, 'height': 1080},
@@ -133,16 +138,56 @@ void main() {
         },
       ];
       preview.acceptDisplays(firstRequest, '1', displays, blocked: false);
+      preview.updateDisplayAdaptation({
+        'id': firstRequest,
+        'status': 'kept',
+        'operation': 'temporary-display-mode',
+      });
       await tester.pumpAndSettle();
       expect(find.byTooltip('Monitor 1 · Principal'), findsOneWidget);
+      final top = find.byTooltip('Ocultar miniaturas');
+      await tester.drag(top, const Offset(0, -48));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Monitor 2'), findsNothing);
+      await tester.drag(
+        find.byTooltip('Mostrar miniaturas'),
+        const Offset(0, 48),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Monitor 2'));
       await tester.pumpAndSettle();
       expect(preview.requestId, greaterThan(firstRequest));
       preview.acceptDisplays(preview.requestId, '2', displays, blocked: false);
       preview.acceptDisplays(firstRequest, '1', displays, blocked: false);
       expect(preview.selectedDisplay, '2');
+      expect(preview.monitorSession, monitorSession);
+      expect(preview.displayAdaptation?['operation'], 'temporary-display-mode');
+      expect(find.byTooltip('Restaurar resolución del PC'), findsOneWidget);
       preview.acceptThumbnail(firstRequest, '1', '/9j/2Q==');
       expect(preview.thumbnail('1'), isNull);
+      final music = const [
+        'Pista anterior',
+        'Reproducir o pausar',
+        'Pista siguiente',
+      ];
+      expect(
+        music
+            .map((label) => tester.getCenter(find.byTooltip(label)).dy)
+            .toSet(),
+        hasLength(1),
+      );
+      await tester.drag(
+        find.byTooltip('Ocultar accesos rápidos'),
+        const Offset(60, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Pista anterior'), findsNothing);
+      await tester.drag(
+        find.byTooltip('Mostrar accesos rápidos'),
+        const Offset(-60, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Pista anterior'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Volumen y reproducción'));
       await tester.pumpAndSettle();
@@ -152,6 +197,7 @@ void main() {
       await tester.pump();
       expect(controller.actions, ['volumeUp', 'volumeUp']);
       await tester.pumpWidget(const SizedBox());
+      expect(preview.monitorSession, isNull);
     },
   );
 
