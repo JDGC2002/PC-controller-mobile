@@ -121,6 +121,7 @@ class MainActivity : FlutterActivity() {
             }
         }
         configureClipboardImages(messenger)
+        configureMonitorAudio(messenger)
         configureDistributionUpdates(messenger)
     }
 

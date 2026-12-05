@@ -40,19 +40,24 @@ class _MonitorViewState extends State<MonitorView> {
   void initState() {
     super.initState();
     final controller = widget.controller;
-    _state = Listenable.merge([controller, controller.screenPreview]);
+    _state = Listenable.merge([
+      controller,
+      controller.screenPreview,
+      controller.screenPreview.audio,
+    ]);
     unawaited(_setFullscreen(true));
     controller.togglePreview();
-    _thumbnailTimer = Timer.periodic(const Duration(milliseconds: 900), (_) {
+    _thumbnailTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) {
       final preview = controller.screenPreview;
       if (_typing ||
           !preview.active ||
           !preview.thumbnailsSupported ||
           preview.displays.length < 2)
         return;
-      final displays = preview.displays;
       controller.requestMonitorThumbnail(
-        displays[_thumbnailIndex++ % displays.length].id,
+        preview.batchThumbnails
+            ? null
+            : preview.displays[_thumbnailIndex++ % preview.displays.length].id,
       );
     });
   }
@@ -128,6 +133,25 @@ class _MonitorViewState extends State<MonitorView> {
             : null,
       ),
       menuChildren: [
+        if (controller.screenPreview.audio.supported)
+          MenuItemButton(
+            leadingIcon: Icon(
+              controller.screenPreview.audio.active
+                  ? Icons.headset_off
+                  : Icons.headphones,
+            ),
+            closeOnActivate: false,
+            onPressed: controller.screenPreview.image == null
+                ? null
+                : controller.toggleMonitorAudio,
+            child: Text(
+              controller.screenPreview.audio.active
+                  ? 'Dejar de escuchar el PC'
+                  : 'Escuchar sonido del PC',
+            ),
+          ),
+        if (controller.screenPreview.audio.error case final error?)
+          MenuItemButton(child: Text(error)),
         for (final action in [
           MediaShortcut.volumeDown,
           MediaShortcut.volumeUp,
@@ -152,7 +176,11 @@ class _MonitorViewState extends State<MonitorView> {
     final preview = controller.screenPreview;
     final request = preview.requestId;
     final status = preview.displayAdaptation?['status'];
-    if (status != 'trial' && status != 'kept') controller.adaptDisplay('offer');
+    if (status == 'trial' || status == 'kept') {
+      controller.adaptDisplay('restore');
+      return;
+    }
+    controller.adaptDisplay('offer');
     await showDialog<void>(
       context: context,
       builder: (context) => ListenableBuilder(
@@ -192,14 +220,12 @@ class _MonitorViewState extends State<MonitorView> {
                   },
                   child: const Text('Probar'),
                 ),
-              if (status == 'trial' || status == 'kept')
-                TextButton(
-                  onPressed: () => controller.adaptDisplay('restore'),
-                  child: const Text('Restaurar ahora'),
-                ),
               if (status == 'trial')
                 FilledButton(
-                  onPressed: () => controller.adaptDisplay('keep'),
+                  onPressed: () {
+                    controller.adaptDisplay('keep');
+                    Navigator.pop(context);
+                  },
                   child: const Text('Conservar mientras uso el monitor'),
                 ),
             ],
@@ -353,15 +379,32 @@ class _MonitorViewState extends State<MonitorView> {
         );
         final tabs = NavigationShortcut.tabsAndWindows.map(button).toList();
         final browser = NavigationShortcut.browser.map(button).toList();
+        final music = [
+          for (final action in [
+            MediaShortcut.previous,
+            MediaShortcut.playPause,
+            MediaShortcut.next,
+          ])
+            SizedBox.square(
+              dimension: _buttonSize,
+              child: IconButton(
+                tooltip: action.label,
+                icon: Icon(action.icon, size: 21),
+                onPressed: controller.connected
+                    ? () => controller.media(action.command)
+                    : null,
+              ),
+            ),
+        ];
         if (landscape) {
           return SingleChildScrollView(
-            child: Wrap(children: [...tabs, ...browser]),
+            child: Wrap(children: [...music, ...tabs, ...browser]),
           );
         }
         if (compact) {
           return SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            child: Row(children: [...tabs, ...browser]),
+            child: Row(children: [...tabs, ...browser, ...music]),
           );
         }
         return Wrap(
@@ -369,6 +412,7 @@ class _MonitorViewState extends State<MonitorView> {
           children: [
             Row(mainAxisSize: MainAxisSize.min, children: tabs),
             Row(mainAxisSize: MainAxisSize.min, children: browser),
+            Row(mainAxisSize: MainAxisSize.min, children: music),
           ],
         );
       },
@@ -389,7 +433,8 @@ class _MonitorViewState extends State<MonitorView> {
                 viewport.maxWidth > viewport.maxHeight + keyboardInset;
             final shortcutCount =
                 NavigationShortcut.tabsAndWindows.length +
-                NavigationShortcut.browser.length;
+                NavigationShortcut.browser.length +
+                3;
             final oneColumn =
                 landscape &&
                 viewport.maxHeight >=
@@ -407,7 +452,7 @@ class _MonitorViewState extends State<MonitorView> {
                   ),
                 ),
                 ListenableBuilder(
-                  listenable: controller,
+                  listenable: _state,
                   builder: (_, _) => _mediaMenu(controller),
                 ),
                 ListenableBuilder(
@@ -418,18 +463,29 @@ class _MonitorViewState extends State<MonitorView> {
                 ),
                 ListenableBuilder(
                   listenable: _state,
-                  builder: (_, _) => preview.adaptable
-                      ? SizedBox.square(
-                          dimension: _buttonSize,
-                          child: IconButton(
-                            tooltip: 'Adaptar pantalla del PC',
-                            icon: const Icon(Icons.aspect_ratio),
-                            onPressed: preview.image == null
-                                ? null
-                                : () => _adaptDisplay(controller),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
+                  builder: (_, _) {
+                    final status = preview.displayAdaptation?['status'];
+                    final adapted = status == 'trial' || status == 'kept';
+                    return preview.adaptable
+                        ? SizedBox.square(
+                            dimension: _buttonSize,
+                            child: IconButton(
+                              tooltip: adapted
+                                  ? 'Restaurar resolución del PC'
+                                  : 'Adaptar pantalla del PC',
+                              isSelected: adapted,
+                              icon: const Icon(Icons.aspect_ratio),
+                              selectedIcon: const Icon(
+                                Icons.settings_backup_restore,
+                              ),
+                              onPressed:
+                                  preview.image == null || status == 'applying'
+                                  ? null
+                                  : () => _adaptDisplay(controller),
+                            ),
+                          )
+                        : const SizedBox.shrink();
+                  },
                 ),
                 SizedBox.square(
                   dimension: _buttonSize,

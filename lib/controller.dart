@@ -690,6 +690,11 @@ class Controller extends ChangeNotifier {
             region: capabilities['monitorRegion'] == true,
             adapt: capabilities['displayAdapt'] == true,
             thumbnails: capabilities['monitorThumbnails'] == true,
+            thumbnailBatch: capabilities['monitorThumbnailBatch'] == true,
+            sound:
+                capabilities['monitorAudio'] == true &&
+                (defaultTargetPlatform == TargetPlatform.android ||
+                    defaultTargetPlatform == TargetPlatform.iOS),
           );
         }
         _heartbeat = Timer.periodic(
@@ -866,6 +871,13 @@ class Controller extends ChangeNotifier {
               message['id'],
               message['display'],
               message['jpeg'],
+            );
+          case 'audio.ticket'
+              when message['id'] == screenPreview.requestId &&
+                  message['attempt'] is int &&
+                  message['ticket'] is String:
+            unawaited(
+              screenPreview.audio.open(message['attempt'], message['ticket']),
             );
           case 'display.adapt':
             screenPreview.updateDisplayAdaptation(message);
@@ -1047,7 +1059,7 @@ class Controller extends ChangeNotifier {
     _startPreview(id);
   }
 
-  void requestMonitorThumbnail(String display) {
+  void requestMonitorThumbnail([String? display]) {
     if (!connected ||
         !screenPreview.active ||
         screenPreview.image == null ||
@@ -1056,7 +1068,25 @@ class Controller extends ChangeNotifier {
     _control({
       'type': 'preview.thumbnail',
       'id': screenPreview.requestId,
-      'display': display,
+      if (display != null) 'display': display,
+    });
+  }
+
+  void toggleMonitorAudio() {
+    final audio = screenPreview.audio;
+    if (audio.active) {
+      audio.stop();
+      return;
+    }
+    if (!connected ||
+        !screenPreview.active ||
+        screenPreview.image == null ||
+        !audio.supported)
+      return;
+    _control({
+      'type': 'audio.start',
+      'id': screenPreview.requestId,
+      'attempt': audio.begin(),
     });
   }
 

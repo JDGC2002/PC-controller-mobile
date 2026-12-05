@@ -1,3 +1,4 @@
+import AVFoundation
 import Darwin
 import Flutter
 import Network
@@ -6,10 +7,32 @@ import UIKit
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let discovery = PcDiscovery()
+  private let monitorAudio = PcMonitorAudio()
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
+    FlutterMethodChannel(name: "pc_controller/monitor_audio", binaryMessenger: messenger)
+      .setMethodCallHandler { [weak self] call, result in
+        guard let audio = self?.monitorAudio else { result(FlutterMethodNotImplemented); return }
+        do {
+          switch call.method {
+          case "start":
+            if let rate = call.arguments as? Int { try audio.start(rate: rate) }
+          case "write":
+            if let bytes = call.arguments as? FlutterStandardTypedData { audio.write(bytes.data) }
+          case "stop":
+            audio.stop()
+          default:
+            result(FlutterMethodNotImplemented)
+            return
+          }
+          result(nil)
+        } catch {
+          audio.stop()
+          result(FlutterError(code: "monitor_audio", message: error.localizedDescription, details: nil))
+        }
+      }
     FlutterEventChannel(name: "pc_controller/events", binaryMessenger: messenger)
       .setStreamHandler(discovery)
     FlutterMethodChannel(name: "pc_controller/platform", binaryMessenger: messenger)
@@ -25,6 +48,63 @@ import UIKit
           result(FlutterMethodNotImplemented)
         }
       }
+  }
+}
+
+private final class PcMonitorAudio {
+  private let engine = AVAudioEngine()
+  private let player = AVAudioPlayerNode()
+  private var format: AVAudioFormat?
+  private var queued = 0
+  private var generation = 0
+
+  init() { engine.attach(player) }
+
+  func start(rate: Int) throws {
+    stop()
+    guard (8000...192000).contains(rate),
+      let format = AVAudioFormat(standardFormatWithSampleRate: Double(rate), channels: 2)
+    else { throw NSError(domain: "PCController.MonitorAudio", code: 1) }
+    try AVAudioSession.sharedInstance().setCategory(.playback, options: [.mixWithOthers])
+    try AVAudioSession.sharedInstance().setActive(true)
+    engine.connect(player, to: engine.mainMixerNode, format: format)
+    self.format = format
+    try engine.start()
+    player.play()
+  }
+
+  func write(_ data: Data) {
+    guard queued < 5, data.count >= 4, data.count <= 256000, data.count % 4 == 0,
+      let format, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(data.count / 4)),
+      let channels = buffer.floatChannelData else { return }
+    buffer.frameLength = buffer.frameCapacity
+    data.withUnsafeBytes { raw in
+      for index in 0..<Int(buffer.frameLength) {
+        let offset = index * 4
+        for channel in 0..<2 {
+          let sample = raw.loadUnaligned(fromByteOffset: offset + channel * 2, as: Int16.self)
+          channels[channel][index] = Float(Int16(littleEndian: sample)) / 32768
+        }
+      }
+    }
+    queued += 1
+    let current = generation
+    player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+      DispatchQueue.main.async {
+        if let self, self.generation == current { self.queued -= 1 }
+      }
+    }
+  }
+
+  func stop() {
+    generation += 1
+    queued = 0
+    guard format != nil else { return }
+    player.stop()
+    engine.stop()
+    engine.disconnectNodeOutput(player)
+    format = nil
+    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 }
 

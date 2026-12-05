@@ -6,6 +6,8 @@ Para cambiar de pantalla, marca **Permitir también otros monitores** para ese c
 
 Mantén un dedo sobre un icono o una ventana y deslízalo para arrastrar. Levántalo para soltar. Da un toque breve con dos dedos para hacer clic derecho y desliza dos dedos para desplazarte.
 
+En el modo monitor tienes **Pista anterior**, **Reproducir o pausar** y **Pista siguiente**. Abre **Volumen y reproducción → Escuchar sonido del PC** para recibir el audio de Windows en el celular. La transmisión se corta al salir del monitor. El sonido también sigue saliendo por el dispositivo de audio del PC.
+
 Al salir del monitor o enviar la app al segundo plano se descarta la última imagen y se detiene la captura.
 
 Desde la v0.6.0 Android conserva un identificador aleatorio de la instalación. Conecta una vez a tu agente actualizado de Windows para asociarlo con el vínculo actual. Windows puede reconocer la misma instalación al volver a vincular y mantener el alias que le hayas puesto.

@@ -1,6 +1,6 @@
 PC Controller permite controlar un PC con Windows desde un teléfono vinculado. La app móvil funciona sin cuenta, anuncios ni herramientas de analítica propias.
 
-Los comandos, el texto y el portapapeles que decides compartir, y la imagen del monitor que autorizas, viajan directamente entre el teléfono y tu PC por una conexión cifrada. Si usas Tailscale, esa red la gestiona el proveedor que elegiste. El permiso de red local permite buscar equipos y conectarse a ellos.
+Los comandos, el texto, el portapapeles, la imagen del monitor autorizada y el sonido del PC que decides escuchar viajan directamente entre tu teléfono y tu PC por una conexión cifrada. La app transmite el sonido de salida de Windows mientras usas la vista del monitor. Si usas Tailscale, esa red la gestiona el proveedor que elegiste. El permiso de red local permite buscar equipos y conectarse a ellos.
 
 La app conserva en el teléfono las direcciones y las credenciales de los equipos vinculados, así como un identificador de instalación. Puedes quitar un vínculo desde las opciones del equipo en el teléfono y revocar su acceso desde Dispositivos vinculados en Windows.
 

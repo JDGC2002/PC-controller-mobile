@@ -7,6 +7,8 @@ import 'dart:ui' as ui;
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 
+import 'monitor_audio.dart';
+
 class PreviewDisplay {
   const PreviewDisplay(
     this.id,
@@ -46,11 +48,15 @@ class ScreenPreview extends ChangeNotifier {
   bool regional = false;
   bool adaptable = false;
   bool thumbnailsSupported = false;
+  bool batchThumbnails = false;
+  final audio = MonitorAudio();
   final _thumbnails = <String, Uint8List>{};
   Uint8List? thumbnail(String id) => _thumbnails[id];
   ui.Size? frameDisplaySize;
   Map<String, dynamic>? displayAdaptation;
   int trialSeconds = 0;
+  ui.Size? _originalDisplaySize;
+  bool _sawTemporaryMode = false;
   Timer? _trialTimer;
   int frameRevision = 0;
   ui.Rect frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
@@ -68,6 +74,8 @@ class ScreenPreview extends ChangeNotifier {
     bool region = false,
     bool adapt = false,
     bool thumbnails = false,
+    bool thumbnailBatch = false,
+    bool sound = false,
   }) {
     _uri = controlUri.replace(path: '/preview');
     _pin = pin;
@@ -76,6 +84,8 @@ class ScreenPreview extends ChangeNotifier {
     regional = enhanced && region;
     adaptable = regional && adapt;
     thumbnailsSupported = enhanced && thumbnails;
+    batchThumbnails = thumbnailsSupported && thumbnailBatch;
+    audio.configure(directControl && sound ? controlUri : null, pin);
   }
 
   void acceptDisplays(
@@ -123,12 +133,12 @@ class ScreenPreview extends ChangeNotifier {
         display is! String ||
         !displays.any((item) => item.id == display) ||
         jpeg is! String ||
-        jpeg.length > 6830)
+        jpeg.length > 16384)
       return;
     try {
       final bytes = base64Decode(jpeg);
       if (bytes.length < 4 ||
-          bytes.length > 5120 ||
+          bytes.length > 12288 ||
           bytes[0] != 255 ||
           bytes[1] != 216)
         return;
@@ -229,6 +239,17 @@ class ScreenPreview extends ChangeNotifier {
             final height = fields.getInt32(24);
             if (width <= 0 || height <= 0) break;
             final size = ui.Size(width.toDouble(), height.toDouble());
+            if (_originalDisplaySize case final original?) {
+              if (size != original) {
+                _sawTemporaryMode = true;
+              } else if (_sawTemporaryMode) {
+                _trialTimer?.cancel();
+                trialSeconds = 0;
+                displayAdaptation = null;
+                _originalDisplaySize = null;
+                _sawTemporaryMode = false;
+              }
+            }
             if (frameDisplaySize != size) {
               _overview?.dispose();
               _overview = null;
@@ -259,6 +280,7 @@ class ScreenPreview extends ChangeNotifier {
   }
 
   void stop({String? reason}) {
+    audio.stop();
     ++_request;
     _ticketDeadline?.cancel();
     final socket = _socket;
@@ -275,6 +297,8 @@ class ScreenPreview extends ChangeNotifier {
     frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
     cursor = null;
     frameDisplaySize = null;
+    _originalDisplaySize = null;
+    _sawTemporaryMode = false;
     _trialTimer?.cancel();
     displayAdaptation = null;
     trialSeconds = 0;
@@ -309,6 +333,10 @@ class ScreenPreview extends ChangeNotifier {
     if (event['id'] != _request || !_active || !adaptable) return;
     _trialTimer?.cancel();
     final previousOperation = displayAdaptation?['operation'];
+    if (event['status'] == 'applying') {
+      _originalDisplaySize = frameDisplaySize;
+      _sawTemporaryMode = false;
+    }
     displayAdaptation = {
       ...event,
       if (!event.containsKey('operation') && previousOperation is String)
@@ -338,9 +366,18 @@ class ScreenPreview extends ChangeNotifier {
     regional = false;
     adaptable = false;
     thumbnailsSupported = false;
+    batchThumbnails = false;
+    audio.configure(null, null);
     displays = const [];
     selectedDisplay = null;
     otherDisplaysBlocked = false;
     stop();
+  }
+
+  @override
+  void dispose() {
+    audio.stop();
+    audio.dispose();
+    super.dispose();
   }
 }
