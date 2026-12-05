@@ -689,6 +689,7 @@ class Controller extends ChangeNotifier {
             adaptive: capabilities['enhancedMonitor'] == true,
             region: capabilities['monitorRegion'] == true,
             adapt: capabilities['displayAdapt'] == true,
+            thumbnails: capabilities['monitorThumbnails'] == true,
           );
         }
         _heartbeat = Timer.periodic(
@@ -860,6 +861,12 @@ class Controller extends ChangeNotifier {
           case 'preview.denied'
               when message['id'] is int && message['message'] is String:
             screenPreview.deny(message['id'], message['message']);
+          case 'preview.thumbnail':
+            screenPreview.acceptThumbnail(
+              message['id'],
+              message['display'],
+              message['jpeg'],
+            );
           case 'display.adapt':
             screenPreview.updateDisplayAdaptation(message);
           case 'notice':
@@ -1038,6 +1045,19 @@ class Controller extends ChangeNotifier {
       return;
     screenPreview.stop();
     _startPreview(id);
+  }
+
+  void requestMonitorThumbnail(String display) {
+    if (!connected ||
+        !screenPreview.active ||
+        screenPreview.image == null ||
+        !screenPreview.thumbnailsSupported)
+      return;
+    _control({
+      'type': 'preview.thumbnail',
+      'id': screenPreview.requestId,
+      'display': display,
+    });
   }
 
   void refreshDisplays() {

@@ -110,6 +110,7 @@ void main() {
         'test-pin',
         monitor: true,
         adaptive: true,
+        thumbnails: true,
       );
       await tester.pumpWidget(
         MaterialApp(
@@ -132,21 +133,16 @@ void main() {
         },
       ];
       preview.acceptDisplays(firstRequest, '1', displays, blocked: false);
-      await tester.tap(find.byTooltip('Elegir monitor'));
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.ancestor(
-          of: find.textContaining('Monitor 2'),
-          matching: find.byWidgetPredicate(
-            (widget) => widget is CheckedPopupMenuItem<String>,
-          ),
-        ),
-      );
+      expect(find.byTooltip('Monitor 1 · Principal'), findsOneWidget);
+      await tester.tap(find.byTooltip('Monitor 2'));
       await tester.pumpAndSettle();
       expect(preview.requestId, greaterThan(firstRequest));
       preview.acceptDisplays(preview.requestId, '2', displays, blocked: false);
       preview.acceptDisplays(firstRequest, '1', displays, blocked: false);
       expect(preview.selectedDisplay, '2');
+      preview.acceptThumbnail(firstRequest, '1', '/9j/2Q==');
+      expect(preview.thumbnail('1'), isNull);
 
       await tester.tap(find.byTooltip('Volumen y reproducción'));
       await tester.pumpAndSettle();
@@ -357,8 +353,19 @@ void main() {
     await tester.tapAt(center + const Offset(210, 0));
     expect(actions, hasLength(1));
     final hold = await tester.startGesture(center);
-    await tester.pump(const Duration(milliseconds: 430));
+    await tester.pump(const Duration(milliseconds: 270));
+    expect(actions.last.$1, 'down');
+    await hold.moveBy(const Offset(50, 0));
+    await tester.pump(const Duration(milliseconds: 17));
     await hold.up();
+    expect(actions.skip(1).map((action) => action.$1), ['down', 'move', 'up']);
+
+    final twoFingerStart = await tester.startGesture(center);
+    final twoFingerEnd = await tester.startGesture(
+      center + const Offset(30, 0),
+    );
+    await twoFingerStart.up();
+    await twoFingerEnd.up();
     expect(actions.last.$1, 'right');
 
     final drag = await tester.startGesture(center);
@@ -366,7 +373,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 17));
     await drag.moveBy(const Offset(400, 0));
     await drag.up();
-    expect(actions.skip(2).map((action) => action.$1), ['down', 'move', 'up']);
+    expect(actions.skip(5).map((action) => action.$1), ['down', 'move', 'up']);
     expect(actions.last.$2, 65535);
 
     final first = await tester.startGesture(center);
@@ -375,7 +382,7 @@ void main() {
     await second.moveBy(const Offset(0, -60));
     await first.up();
     await second.up();
-    expect(actions.skip(5).map((action) => action.$1), ['scroll', 'scroll']);
+    expect(actions.skip(8).map((action) => action.$1), ['scroll', 'scroll']);
     expect(actions.last.$4, -120);
   });
 

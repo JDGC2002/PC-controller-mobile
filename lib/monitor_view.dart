@@ -33,6 +33,8 @@ class _MonitorViewState extends State<MonitorView> {
   bool _typing = false;
   (int, int)? _viewport;
   Timer? _resize;
+  Timer? _thumbnailTimer;
+  int _thumbnailIndex = 0;
 
   @override
   void initState() {
@@ -41,6 +43,18 @@ class _MonitorViewState extends State<MonitorView> {
     _state = Listenable.merge([controller, controller.screenPreview]);
     unawaited(_setFullscreen(true));
     controller.togglePreview();
+    _thumbnailTimer = Timer.periodic(const Duration(milliseconds: 900), (_) {
+      final preview = controller.screenPreview;
+      if (_typing ||
+          !preview.active ||
+          !preview.thumbnailsSupported ||
+          preview.displays.length < 2)
+        return;
+      final displays = preview.displays;
+      controller.requestMonitorThumbnail(
+        displays[_thumbnailIndex++ % displays.length].id,
+      );
+    });
   }
 
   Future<void> _setFullscreen(bool enabled) async {
@@ -72,6 +86,7 @@ class _MonitorViewState extends State<MonitorView> {
   @override
   void dispose() {
     _resize?.cancel();
+    _thumbnailTimer?.cancel();
     if (widget.controller.screenPreview.active) {
       widget.controller.togglePreview();
     }
@@ -230,6 +245,96 @@ class _MonitorViewState extends State<MonitorView> {
     ),
   );
 
+  Widget _displayStrip(Controller controller) => ListenableBuilder(
+    listenable: _state,
+    builder: (context, _) {
+      final preview = controller.screenPreview;
+      if (!preview.active || preview.displays.length < 2)
+        return const SizedBox.shrink();
+      final colors = Theme.of(context).colorScheme;
+      return SizedBox(
+        height: 62,
+        child: ListView.separated(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          scrollDirection: Axis.horizontal,
+          itemCount: preview.displays.length,
+          separatorBuilder: (_, _) => const SizedBox(width: 6),
+          itemBuilder: (context, index) {
+            final display = preview.displays[index];
+            final selected = display.id == preview.selectedDisplay;
+            final image = preview.thumbnail(display.id);
+            return Semantics(
+              selected: selected,
+              child: Tooltip(
+                message: display.label,
+                child: Material(
+                  color: colors.surface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(6),
+                    side: BorderSide(
+                      color: selected ? colors.primary : colors.outlineVariant,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: controller.connected && !selected
+                        ? () {
+                            widget.resetKeyboard();
+                            controller.selectDisplay(display.id);
+                          }
+                        : null,
+                    child: SizedBox(
+                      width: 94,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          if (image != null)
+                            Image.memory(
+                              image,
+                              fit: BoxFit.contain,
+                              gaplessPlayback: true,
+                              errorBuilder: (_, _, _) =>
+                                  const Icon(Icons.desktop_windows_outlined),
+                            )
+                          else
+                            const Icon(
+                              Icons.desktop_windows_outlined,
+                              size: 22,
+                            ),
+                          Align(
+                            alignment: Alignment.bottomRight,
+                            child: ColoredBox(
+                              color: selected ? colors.primary : Colors.black87,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                child: Text(
+                                  '${display.index}',
+                                  style: TextStyle(
+                                    color: selected
+                                        ? colors.onPrimary
+                                        : Colors.white,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
+
   Widget _navigation({required bool landscape, required bool compact}) {
     final controller = widget.controller;
     return ListenableBuilder(
@@ -381,6 +486,8 @@ class _MonitorViewState extends State<MonitorView> {
             final monitor = LayoutBuilder(
               builder: (context, space) => Column(
                 children: [
+                  if (!_typing && space.maxHeight >= 170)
+                    _displayStrip(controller),
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, area) {
@@ -792,6 +899,9 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
   Offset _pinchAxis = Offset.zero;
   bool _pinching = false;
   bool _multiDecided = false;
+  bool _twoFingerTap = false;
+  Duration _secondDown = Duration.zero;
+  final _twoFingerOrigins = <int, Offset>{};
 
   void _send(String phase, Offset at, {int? delta}) {
     int coordinate(double value, double limit) =>
@@ -815,25 +925,32 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
       if (_rightClicked) {
         _send('right', _origin);
       } else {
-        _hold = Timer(const Duration(milliseconds: 420), () {
-          _rightClicked = true;
-          _send('right', _latest);
+        _hold = Timer(const Duration(milliseconds: 260), () {
+          _dragging = true;
+          _send('down', _origin);
         });
       }
     } else {
       _hold?.cancel();
       _move?.cancel();
       _move = null;
-      if (_dragging) _send('up', _latest);
+      final interruptedDrag = _dragging;
+      if (interruptedDrag) _send('cancel', _latest);
       _dragging = false;
       _scrolling = true;
       if (_fingers.length == 2 && !_multiDecided) {
+        _twoFingerTap =
+            !interruptedDrag && !_rightClicked && _twoFingerOrigins.isEmpty;
+        _secondDown = event.timeStamp;
+        _twoFingerOrigins.addAll(_fingers);
         final pair = _fingers.values.toList();
         _distance = (pair.first - pair.last).distance;
         _pinchAxis = _distance > 1
             ? (pair.first - pair.last) / _distance
             : Offset.zero;
         _midpoint = (pair.first + pair.last) / 2;
+      } else {
+        _twoFingerTap = false;
       }
     }
   }
@@ -843,6 +960,9 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
     _fingers[event.pointer] = event.localPosition;
     _latest = event.localPosition;
     if (_scrolling) {
+      final origin = _twoFingerOrigins[event.pointer];
+      if (origin != null && (event.localPosition - origin).distance > 8)
+        _twoFingerTap = false;
       if (_fingers.length != 2) return;
       final pair = _fingers.values.toList();
       final distance = (pair.first - pair.last).distance;
@@ -896,7 +1016,12 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
   }
 
   void _up(PointerEvent event, {required bool canceled}) {
-    if (_fingers.remove(event.pointer) == null || _fingers.isNotEmpty) return;
+    if (_fingers.remove(event.pointer) == null) return;
+    final origin = _twoFingerOrigins[event.pointer];
+    if (canceled ||
+        (origin != null && (event.localPosition - origin).distance > 8))
+      _twoFingerTap = false;
+    if (_fingers.isNotEmpty) return;
     _hold?.cancel();
     _move?.cancel();
     _move = null;
@@ -904,10 +1029,16 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
       _send(canceled ? 'cancel' : 'up', event.localPosition);
     } else if (!canceled && !_rightClicked && !_scrolling) {
       _send('click', event.localPosition);
+    } else if (_twoFingerTap &&
+        !_multiDecided &&
+        event.timeStamp - _secondDown <= const Duration(milliseconds: 300)) {
+      _send('right', _midpoint);
     }
     _dragging = _scrolling = _rightClicked = false;
     if (_pinching) widget.onZoomEnd?.call();
     _pinching = _multiDecided = false;
+    _twoFingerTap = false;
+    _twoFingerOrigins.clear();
     _wheel = 0;
   }
 

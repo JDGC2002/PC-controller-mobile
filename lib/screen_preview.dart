@@ -45,6 +45,9 @@ class ScreenPreview extends ChangeNotifier {
   bool enhanced = false;
   bool regional = false;
   bool adaptable = false;
+  bool thumbnailsSupported = false;
+  final _thumbnails = <String, Uint8List>{};
+  Uint8List? thumbnail(String id) => _thumbnails[id];
   ui.Size? frameDisplaySize;
   Map<String, dynamic>? displayAdaptation;
   int trialSeconds = 0;
@@ -64,6 +67,7 @@ class ScreenPreview extends ChangeNotifier {
     bool adaptive = false,
     bool region = false,
     bool adapt = false,
+    bool thumbnails = false,
   }) {
     _uri = controlUri.replace(path: '/preview');
     _pin = pin;
@@ -71,6 +75,7 @@ class ScreenPreview extends ChangeNotifier {
     enhanced = monitor && adaptive;
     regional = enhanced && region;
     adaptable = regional && adapt;
+    thumbnailsSupported = enhanced && thumbnails;
   }
 
   void acceptDisplays(
@@ -99,6 +104,9 @@ class ScreenPreview extends ChangeNotifier {
         ? selected
         : null;
     otherDisplaysBlocked = blocked;
+    _thumbnails.removeWhere(
+      (id, _) => !displays.any((display) => display.id == id),
+    );
     cursor = switch (pointer) {
       {'x': final num x, 'y': final num y}
           when x >= 0 && x <= 1 && y >= 0 && y <= 1 =>
@@ -106,6 +114,29 @@ class ScreenPreview extends ChangeNotifier {
       _ => null,
     };
     notifyListeners();
+  }
+
+  void acceptThumbnail(Object? request, Object? display, Object? jpeg) {
+    if (request != _request ||
+        !_active ||
+        !thumbnailsSupported ||
+        display is! String ||
+        !displays.any((item) => item.id == display) ||
+        jpeg is! String ||
+        jpeg.length > 6830)
+      return;
+    try {
+      final bytes = base64Decode(jpeg);
+      if (bytes.length < 4 ||
+          bytes.length > 5120 ||
+          bytes[0] != 255 ||
+          bytes[1] != 216)
+        return;
+      _thumbnails[display] = bytes;
+      notifyListeners();
+    } on FormatException {
+      // A malformed thumbnail does not affect the live preview.
+    }
   }
 
   int begin() {
@@ -237,6 +268,7 @@ class ScreenPreview extends ChangeNotifier {
     _client = null;
     _image?.dispose();
     _image = null;
+    _thumbnails.clear();
     _overview?.dispose();
     _overview = null;
     frameRevision = 0;
@@ -305,6 +337,7 @@ class ScreenPreview extends ChangeNotifier {
     enhanced = false;
     regional = false;
     adaptable = false;
+    thumbnailsSupported = false;
     displays = const [];
     selectedDisplay = null;
     otherDisplaysBlocked = false;

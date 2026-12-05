@@ -2,7 +2,9 @@
 
 **Modo monitor.** Autoriza el celular en Windows y pulsa **Ver pantalla**. La app ajusta la resolución de la imagen al espacio disponible y a la velocidad de la conexión. Puedes tocar para hacer clic, arrastrar con un dedo, mantener pulsado para hacer clic derecho y deslizar con dos dedos para desplazarte. La barra lateral reúne el teclado, los atajos y **Volumen y reproducción**. Si el sistema deja la orientación a cargo del dispositivo, gíralo para aprovechar el ancho.
 
-Para cambiar de pantalla, marca **Permitir también otros monitores** para ese celular en Windows. En la vista de pantalla del celular, toca **Elegir monitor**. Si acabas de conectar una pantalla o de conceder el permiso, toca **Actualizar monitores** en ese menú.
+Para cambiar de pantalla, marca **Permitir también otros monitores** para ese celular en Windows. Toca una miniatura encima de la imagen para abrir ese monitor. Si acabas de conectar una pantalla o de conceder el permiso, abre **Elegir monitor** y toca **Actualizar monitores**.
+
+Mantén un dedo sobre un icono o una ventana y deslízalo para arrastrar. Levántalo para soltar. Da un toque breve con dos dedos para hacer clic derecho y desliza dos dedos para desplazarte.
 
 Al salir del monitor o enviar la app al segundo plano se descarta la última imagen y se detiene la captura.
 
