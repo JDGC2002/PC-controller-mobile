@@ -37,11 +37,18 @@ class ScreenPreview extends ChangeNotifier {
   WebSocket? _socket;
   ui.Image? _image;
   ui.Image? get image => _image;
+  ui.Image? _overview;
+  ui.Image? get overview => _overview;
   String? message;
   bool get supported => _uri != null;
   bool directControl = false;
   bool enhanced = false;
   bool regional = false;
+  bool adaptable = false;
+  ui.Size? frameDisplaySize;
+  Map<String, dynamic>? displayAdaptation;
+  int trialSeconds = 0;
+  Timer? _trialTimer;
   int frameRevision = 0;
   ui.Rect frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
   ui.Offset? cursor;
@@ -56,12 +63,14 @@ class ScreenPreview extends ChangeNotifier {
     bool monitor = false,
     bool adaptive = false,
     bool region = false,
+    bool adapt = false,
   }) {
     _uri = controlUri.replace(path: '/preview');
     _pin = pin;
     directControl = monitor;
     enhanced = monitor && adaptive;
     regional = enhanced && region;
+    adaptable = regional && adapt;
   }
 
   void acceptDisplays(
@@ -155,7 +164,11 @@ class ScreenPreview extends ChangeNotifier {
       socket.add(jsonEncode({'ticket': ticket}));
       await for (final data in socket.timeout(const Duration(seconds: 4))) {
         if (request != _request) return;
-        final header = regional ? 20 : 0;
+        final header = adaptable
+            ? 28
+            : regional
+            ? 20
+            : 0;
         if (data is! List<int> ||
             data.length > _maxFrameBytes + header ||
             data.length < 4 + header ||
@@ -180,6 +193,21 @@ class ScreenPreview extends ChangeNotifier {
             fields.getInt32(12) / 65535,
             fields.getInt32(16) / 65535,
           );
+          if (adaptable) {
+            final width = fields.getInt32(20);
+            final height = fields.getInt32(24);
+            if (width <= 0 || height <= 0) break;
+            final size = ui.Size(width.toDouble(), height.toDouble());
+            if (frameDisplaySize != size) {
+              _overview?.dispose();
+              _overview = null;
+            }
+            frameDisplaySize = size;
+          }
+          if (frameRegion == const ui.Rect.fromLTWH(0, 0, 1, 1)) {
+            _overview?.dispose();
+            _overview = frame.clone();
+          }
         }
         notifyListeners();
         if (directControl && request == _request) socket.add(const [0]);
@@ -209,9 +237,15 @@ class ScreenPreview extends ChangeNotifier {
     _client = null;
     _image?.dispose();
     _image = null;
+    _overview?.dispose();
+    _overview = null;
     frameRevision = 0;
     frameRegion = const ui.Rect.fromLTWH(0, 0, 1, 1);
     cursor = null;
+    frameDisplaySize = null;
+    _trialTimer?.cancel();
+    displayAdaptation = null;
+    trialSeconds = 0;
     _active = false;
     message = reason;
     notifyListeners();
@@ -239,12 +273,38 @@ class ScreenPreview extends ChangeNotifier {
     }
   }
 
+  void updateDisplayAdaptation(Map<String, dynamic> event) {
+    if (event['id'] != _request || !_active || !adaptable) return;
+    _trialTimer?.cancel();
+    final previousOperation = displayAdaptation?['operation'];
+    displayAdaptation = {
+      ...event,
+      if (!event.containsKey('operation') && previousOperation is String)
+        'operation': previousOperation,
+    };
+    trialSeconds = event['seconds'] is int ? event['seconds'] : 0;
+    if (trialSeconds > 0) {
+      _trialTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+        if (--trialSeconds <= 0) {
+          timer.cancel();
+          displayAdaptation = {
+            'status': 'expired',
+            'message': 'Windows está restaurando la pantalla.',
+          };
+        }
+        notifyListeners();
+      });
+    }
+    notifyListeners();
+  }
+
   void reset() {
     _uri = null;
     _pin = null;
     directControl = false;
     enhanced = false;
     regional = false;
+    adaptable = false;
     displays = const [];
     selectedDisplay = null;
     otherDisplaysBlocked = false;

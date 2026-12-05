@@ -688,6 +688,7 @@ class Controller extends ChangeNotifier {
             monitor: capabilities['monitor'] == true,
             adaptive: capabilities['enhancedMonitor'] == true,
             region: capabilities['monitorRegion'] == true,
+            adapt: capabilities['displayAdapt'] == true,
           );
         }
         _heartbeat = Timer.periodic(
@@ -859,6 +860,8 @@ class Controller extends ChangeNotifier {
           case 'preview.denied'
               when message['id'] is int && message['message'] is String:
             screenPreview.deny(message['id'], message['message']);
+          case 'display.adapt':
+            screenPreview.updateDisplayAdaptation(message);
           case 'notice':
             notice = message['message'] as String?;
             _changed();
@@ -1051,6 +1054,7 @@ class Controller extends ChangeNotifier {
       if (screenPreview.directControl) 'mode': 'monitor',
       if (screenPreview.enhanced) 'enhanced': true,
       if (screenPreview.regional) 'regional': true,
+      if (screenPreview.adaptable) 'adaptable': true,
       if (screenPreview.enhanced && display != null) 'display': display,
       if (screenPreview.enhanced && viewport != null) ...{
         'width': viewport.$1,
@@ -1082,10 +1086,25 @@ class Controller extends ChangeNotifier {
       'type': 'monitor.pointer',
       if (screenPreview.enhanced) 'id': screenPreview.requestId,
       if (screenPreview.regional) 'revision': screenPreview.frameRevision,
+      if (screenPreview.frameDisplaySize case final dimensions?) ...{
+        'screenWidth': dimensions.width.toInt(),
+        'screenHeight': dimensions.height.toInt(),
+      },
       'phase': phase,
       'x': x,
       'y': y,
       'delta': ?delta,
+    });
+  }
+
+  void adaptDisplay(String action) {
+    if (!screenPreview.active || !screenPreview.adaptable) return;
+    final operation = screenPreview.displayAdaptation?['operation'];
+    _control({
+      'type': 'display.adapt',
+      'id': screenPreview.requestId,
+      'action': action,
+      if (operation is String && action != 'offer') 'operation': operation,
     });
   }
 

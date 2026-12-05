@@ -133,6 +133,67 @@ class _MonitorViewState extends State<MonitorView> {
     ),
   );
 
+  Future<void> _adaptDisplay(Controller controller) async {
+    final preview = controller.screenPreview;
+    final request = preview.requestId;
+    final status = preview.displayAdaptation?['status'];
+    if (status != 'trial' && status != 'kept') controller.adaptDisplay('offer');
+    await showDialog<void>(
+      context: context,
+      builder: (context) => ListenableBuilder(
+        listenable: preview,
+        builder: (context, _) {
+          final active = preview.active && preview.requestId == request;
+          final state = active ? preview.displayAdaptation : null;
+          final status = state?['status'];
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Adaptar pantalla del PC'),
+            content: Text(switch (status) {
+              'offered' =>
+                'Actual  ${state?['current']}\nPropuesta  ${state?['proposed']}\n\nWindows volverá al modo anterior al salir de esta vista.',
+              'trial' =>
+                'Prueba activa · ${preview.trialSeconds} s para confirmar.',
+              _ =>
+                state?['message'] as String? ??
+                    (active
+                        ? 'Buscando un modo compatible…'
+                        : 'El monitor se desconectó.'),
+            }),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cerrar'),
+              ),
+              if (status == 'offered')
+                FilledButton(
+                  onPressed: () {
+                    controller.adaptDisplay('apply');
+                    preview.updateDisplayAdaptation({
+                      'id': request,
+                      'status': 'applying',
+                      'message': 'Aplicando el modo temporal…',
+                    });
+                  },
+                  child: const Text('Probar'),
+                ),
+              if (status == 'trial' || status == 'kept')
+                TextButton(
+                  onPressed: () => controller.adaptDisplay('restore'),
+                  child: const Text('Restaurar ahora'),
+                ),
+              if (status == 'trial')
+                FilledButton(
+                  onPressed: () => controller.adaptDisplay('keep'),
+                  child: const Text('Conservar mientras uso el monitor'),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _displayMenu(Controller controller) => SizedBox.square(
     dimension: _buttonSize,
     child: PopupMenuButton<String>(
@@ -226,7 +287,10 @@ class _MonitorViewState extends State<MonitorView> {
                 NavigationShortcut.browser.length;
             final oneColumn =
                 landscape &&
-                viewport.maxHeight >= (shortcutCount + 4) * _buttonSize + 1;
+                viewport.maxHeight >=
+                    (shortcutCount + (preview.adaptable ? 5 : 4)) *
+                            _buttonSize +
+                        1;
             final controls = Wrap(
               children: [
                 SizedBox.square(
@@ -245,6 +309,21 @@ class _MonitorViewState extends State<MonitorView> {
                   listenable: controller,
                   builder: (_, _) => preview.enhanced
                       ? _displayMenu(controller)
+                      : const SizedBox.shrink(),
+                ),
+                ListenableBuilder(
+                  listenable: _state,
+                  builder: (_, _) => preview.adaptable
+                      ? SizedBox.square(
+                          dimension: _buttonSize,
+                          child: IconButton(
+                            tooltip: 'Adaptar pantalla del PC',
+                            icon: const Icon(Icons.aspect_ratio),
+                            onPressed: preview.image == null
+                                ? null
+                                : () => _adaptDisplay(controller),
+                          ),
+                        )
                       : const SizedBox.shrink(),
                 ),
                 SizedBox.square(
@@ -491,10 +570,12 @@ class _ZoomableMonitorState extends State<_ZoomableMonitor> {
       final display = preview.displays
           .where((item) => item.id == preview.selectedDisplay)
           .firstOrNull;
-      final screen = Size(
-        (display?.width ?? widget.frame.width).toDouble(),
-        (display?.height ?? widget.frame.height).toDouble(),
-      );
+      final screen =
+          preview.frameDisplaySize ??
+          Size(
+            (display?.width ?? widget.frame.width).toDouble(),
+            (display?.height ?? widget.frame.height).toDouble(),
+          );
       _whole = applyBoxFit(BoxFit.contain, screen, _area).destination;
       final region = _region(_zoom, _center);
       if (preview.regional) _requestRegion(region);
@@ -534,7 +615,12 @@ class _ZoomableMonitorState extends State<_ZoomableMonitor> {
                 },
                 child: ClipRect(
                   child: CustomPaint(
-                    painter: _MonitorImage(widget.frame, received, region),
+                    painter: _MonitorImage(
+                      widget.frame,
+                      preview.overview,
+                      received,
+                      region,
+                    ),
                   ),
                 ),
               ),
@@ -629,8 +715,9 @@ class _ZoomableMonitorState extends State<_ZoomableMonitor> {
 }
 
 class _MonitorImage extends CustomPainter {
-  const _MonitorImage(this.frame, this.received, this.visible);
+  const _MonitorImage(this.frame, this.overview, this.received, this.visible);
   final ui.Image frame;
+  final ui.Image? overview;
   final Rect received;
   final Rect visible;
 
@@ -638,6 +725,14 @@ class _MonitorImage extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final x = size.width / visible.width;
     final y = size.height / visible.height;
+    if (overview case final image? when received != _fullMonitor) {
+      canvas.drawImageRect(
+        image,
+        Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+        Rect.fromLTWH(-visible.left * x, -visible.top * y, x, y),
+        Paint()..filterQuality = FilterQuality.low,
+      );
+    }
     canvas.drawImageRect(
       frame,
       Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble()),
@@ -654,6 +749,7 @@ class _MonitorImage extends CustomPainter {
   @override
   bool shouldRepaint(_MonitorImage oldDelegate) =>
       oldDelegate.frame != frame ||
+      oldDelegate.overview != overview ||
       oldDelegate.received != received ||
       oldDelegate.visible != visible;
 }
@@ -693,6 +789,7 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
   double _wheel = 0;
   double _distance = 0;
   Offset _midpoint = Offset.zero;
+  Offset _pinchAxis = Offset.zero;
   bool _pinching = false;
   bool _multiDecided = false;
 
@@ -733,6 +830,9 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
       if (_fingers.length == 2 && !_multiDecided) {
         final pair = _fingers.values.toList();
         _distance = (pair.first - pair.last).distance;
+        _pinchAxis = _distance > 1
+            ? (pair.first - pair.last) / _distance
+            : Offset.zero;
         _midpoint = (pair.first + pair.last) / 2;
       }
     }
@@ -748,9 +848,13 @@ class _MonitorSurfaceState extends State<MonitorSurface> {
       final distance = (pair.first - pair.last).distance;
       final midpoint = (pair.first + pair.last) / 2;
       if (!_multiDecided) {
-        if (widget.onZoom != null &&
-            (distance - _distance).abs() >= 12 &&
-            _distance > 1) {
+        final separation = pair.first - pair.last;
+        final radialChange =
+            (separation.dx * _pinchAxis.dx +
+                    separation.dy * _pinchAxis.dy -
+                    _distance)
+                .abs();
+        if (widget.onZoom != null && radialChange >= 12 && _distance > 1) {
           _pinching = _multiDecided = true;
         } else if (widget.onZoom == null ||
             (midpoint - _midpoint).distance >= 14) {

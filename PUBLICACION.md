@@ -1,6 +1,16 @@
 # Publicar PC Controller en Google Play y App Store
 
-Android y iOS comparten la interfaz, la vinculación, la conexión cifrada y los controles en `lib/`. Kotlin conecta Flutter con Android y Swift hace lo mismo para Bonjour y los cambios de red en iOS. Los dos clientes se conectan al mismo [PC Controller para Windows](https://pc-controller.jhondgomez.com/). La compilación de esta entrega es `0.7.0+9`.
+Android y iOS comparten la interfaz, la vinculación, la conexión cifrada y los controles en `lib/`. Kotlin integra Android y Swift integra Bonjour y los cambios de red en iOS. Para la 0.10.0, verifica el número de compilación de `pubspec.yaml` contra los canales que ya hayas usado. El agente publicado se distribuye desde la [web de PC Controller](https://pc-controller.jhondgomez.com/).
+
+## Estado de preparación
+
+| Entrega | Preparado | Falta verificar |
+|---|---|---|
+| Google Play | Variantes `play` y `direct`, identificador estable y firma de los APK públicos. | AAB de producción del hito, firma en consola, manifiesto final sin permiso para instalar APK, pruebas cerradas si aplican y aprobación de la tienda. |
+| iPhone → Windows | Proyecto iOS, Bonjour, permiso de red local y perfil de almacenamiento Keychain. La interfaz del monitor se comparte con Android. | Archivo firmado con Xcode 26 o posterior, prueba con iPhone físico, revisión de la declaración de cifrado, manifiestos de privacidad y TestFlight. |
+| Android o iPhone → Mac | El protocolo permite negociar capacidades por equipo. | Agente de macOS, permisos de Accesibilidad y grabación de pantalla, captura Retina, pruebas y firma. Para la web, usa Developer ID y notarización. Si distribuyes por Mac App Store, verifica los requisitos de ese canal. |
+
+Compara los datos del binario final con la política pública y las declaraciones de App Privacy y Seguridad de los datos. Revisa comandos y texto, emparejamiento, permisos de captura y revocación, imágenes temporales en el portapapeles Android, y peticiones del actualizador web. Los flujos de captura y portapapeles son manuales y usan la conexión del equipo vinculado. La publicidad requerirá actualizar las declaraciones según el SDK y los datos que recopile. [App Privacy](https://developer.apple.com/help/app-store-connect/manage-app-information/manage-app-privacy/) · [Seguridad de los datos](https://support.google.com/googleplay/android-developer/answer/10787469)
 
 ## Google Play
 
@@ -16,7 +26,7 @@ Android y iOS comparten la interfaz, la vinculación, la conexión cifrada y los
    Para firmar, el proceso necesita `PC_CONTROLLER_ANDROID_KEYSTORE` con la ruta del PKCS#12 y `PC_CONTROLLER_ANDROID_PASSWORD` con su clave. El alias predeterminado es `pc-controller`. Usa `PC_CONTROLLER_ANDROID_KEY_ALIAS` si tu clave de subida tiene otro alias. El AAB se genera en `build/app/outputs/bundle/playRelease/app-play-release.aab`.
 
 4. Completa **Ficha de Play Store** y **Contenido de la app**. Sube icono, capturas reales, descripción y correo de soporte. Usa la [política de privacidad pública](https://pc-controller.jhondgomez.com/privacidad) en la ficha. La app muestra la política en **Equipos → Privacidad**. Completa **Seguridad de los datos**, clasificación de contenido y acceso para revisión según la compilación que vas a subir. [Requisitos de Play Console](https://support.google.com/googleplay/android-developer/answer/10788890?hl=es)
-5. Sube el AAB a **Prueba interna**. Instálalo desde Google Play y valida la vinculación, el mando y el monitor. Prueba también la instalación sobre el APK público v0.6.0 para comprobar que Play conserva el vínculo y los datos. [Canales de prueba](https://support.google.com/googleplay/android-developer/answer/9845334?hl=es)
+5. Sube el AAB a **Prueba interna**. Valida vinculación, mando, zoom, selector de monitores y restauración al volver al touchpad. Prueba la actualización sobre el APK público anterior para comprobar que conserva vínculo y preferencias. [Canales de prueba](https://support.google.com/googleplay/android-developer/answer/9845334?hl=es)
 6. Si tu cuenta personal se creó después del 13 de noviembre de 2023, configura una **prueba cerrada** con **12 participantes inscritos durante 14 días seguidos**. Solicita acceso a producción desde el panel cuando se cumpla el requisito. Una vez habilitada **Producción**, promueve la compilación probada y envíala a revisión. [Requisitos de pruebas para cuentas personales](https://support.google.com/googleplay/android-developer/answer/14151465?hl=es)
 
 Para futuras publicaciones, el número después de `+` en `pubspec.yaml` debe subir. Si distribuyes Android en la web y en Google Play, coordina los números de compilación de los dos canales para que los usuarios puedan instalar una versión más reciente sobre la anterior.

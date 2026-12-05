@@ -379,6 +379,53 @@ void main() {
     expect(actions.last.$4, -120);
   });
 
+  testWidgets('el pellizco amplía sin enviar clics ni scroll al PC', (
+    tester,
+  ) async {
+    final actions = <String>[];
+    final zoom = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              height: 200,
+              child: MonitorSurface(
+                enabled: true,
+                onTouch: () {},
+                onZoom: (factor, _) => zoom.add(factor),
+                send: (phase, x, y, {delta}) => actions.add(phase),
+                child: const ColoredBox(color: Colors.black),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final center = tester.getCenter(find.byType(MonitorSurface));
+    final left = await tester.startGesture(center - const Offset(25, 0));
+    final right = await tester.startGesture(center + const Offset(25, 0));
+    await left.moveBy(const Offset(-30, 0));
+    await right.moveBy(const Offset(30, 0));
+    await left.up();
+    await right.up();
+    expect(actions, isEmpty);
+    expect(
+      zoom.fold(1.0, (scale, factor) => scale * factor),
+      closeTo(2.2, .01),
+    );
+
+    final a = await tester.startGesture(center - const Offset(25, 0));
+    final b = await tester.startGesture(center + const Offset(25, 0));
+    await a.moveBy(const Offset(0, -60));
+    await b.moveBy(const Offset(0, -60));
+    await a.up();
+    await b.up();
+    expect(actions, isNotEmpty);
+    expect(actions, everyElement('scroll'));
+  });
+
   testWidgets('el teclado envía cambios y correcciones en vivo', (
     tester,
   ) async {
